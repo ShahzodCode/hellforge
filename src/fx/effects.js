@@ -179,12 +179,18 @@ export class FX {
     l.life = l.max = life;
   }
 
-  explosion(pos, radius = 4) {
+  // A ball of light that swells and is gone
+  wave(pos, radius, color = 0xff8a30, life = 0.35) {
     const w = this.waves[this.waveIdx++ % this.waves.length];
     w.mesh.position.copy(pos);
     w.mesh.visible = true;
-    w.life = w.max = 0.35;
+    w.mesh.material.color.set(color);
+    w.life = w.max = life;
     w.radius = radius;
+  }
+
+  explosion(pos, radius = 4) {
+    this.wave(pos, radius);
     this.burst(pos, 70, [0xffe08a, 0xff8a20, 0xff3a00, 0x552211], radius * 4, 0.8, 0.22, 6);
     this.burst(pos, 25, [0x332220, 0x221410], radius * 1.5, 1.4, 0.45, -1.5, { drag: 1.5 });
     this.flash(pos, 0xff7a20, 220, 0.25, radius * 6);

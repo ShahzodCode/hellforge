@@ -70,13 +70,6 @@ export class Weapons {
     this.arms.loaded.then(() => this.warmUp(vmScene));
     this.stickies = [];
     this.shells = []; // Siege Launcher shells in flight
-    // Molten line between the Harrow and whatever its harpoon hit, and the harpoon's head
-    this.tether = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.5),
-      new THREE.MeshBasicMaterial({ color: 0xffa83a, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-    this.barb = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.4, 4).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffd9a0, toneMapped: false }));
-    this.tether.frustumCulled = false;
-    this.tether.visible = this.barb.visible = false;
-    G.scene.add(this.tether, this.barb);
     this.reset();
     this.shellGeo = new THREE.CapsuleGeometry(0.075, 0.2, 3, 8).rotateX(Math.PI / 2);
     this.shellMat = new THREE.MeshBasicMaterial({ color: 0xff8a4a, toneMapped: false });
@@ -122,10 +115,6 @@ export class Weapons {
     this.stickies = [];
     for (const s of this.shells) { s.sound.stop(); G.scene.remove(s.mesh); }
     this.shells = [];
-    this.hook = null;  // the harpoon's flight and pull: { e, t, near, stuck }
-    this.hookCD = 0;
-    this.hookTarget = null;
-    this.tether.visible = this.barb.visible = false;
     this.swayX = 0; this.swayY = 0;
     this.flashT = 0;
     this.mod = this.modAim = 0; // sticky-bomb mode: reticle morph and gun pull-in
@@ -163,7 +152,6 @@ export class Weapons {
     this.queued = null;
     if (name === this.current) return;
     if (this.switchT > 0.05) { this.queued = name; return; } // pressed early: follows as soon as it can
-    this.endHook();
     this.models[this.current].group.visible = false;
     this.rest[this.current] = Math.max(0, this.cooldown);
     this.last = this.current;
@@ -213,7 +201,6 @@ export class Weapons {
     const p = G.player;
     this.cooldown -= dt;
     this.stickyCD = Math.max(0, this.stickyCD - dt);
-    this.hookCD = Math.max(0, this.hookCD - dt);
     for (const k in this.rest) this.rest[k] -= dt;
     this.switchT = Math.max(0, this.switchT - dt);
     const busy = G.abilities.busy;
@@ -247,13 +234,9 @@ export class Weapons {
           if (this.stickyCD <= 0) this.throwSticky(); else G.sfx.empty();
         }
       } else if (input.held('fire') && this.cooldown <= 0 && !this.reloading) this.fire(wantZoom && this.current === 'pulse');
-      if (input.hit('mod')) {
-        if (this.current === 'siege') this.burstShells();
-        if (this.current === 'harrow' && !this.hook) this.throwHook();
-      }
+      if (input.hit('mod') && this.current === 'siege') this.burstShells();
     }
 
-    this.updateHook(dt, input, handsFull);
     this.updateStickies(dt);
     this.updateShells(dt);
     this.animate(dt, input);
@@ -278,11 +261,11 @@ export class Weapons {
     if (busy || this.reloadT >= RELOAD.time) this.reloadT = -1;
   }
 
-  canFire(name) { return G.player.ammo[DEFS[name].ammo] >= (DEFS[name].cost ?? 1); }
+  canFire(name) { return G.player.ammo[DEFS[name].ammo] >= 1; }
 
   fire(precise) {
     const p = G.player, d = this.def;
-    const cost = precise ? d.precision.cost : d.cost ?? 1;
+    const cost = precise ? d.precision.cost : 1;
     if (p.ammo[d.ammo] < cost) {
       G.sfx.empty();
       this.cooldown = 0.25;
@@ -291,24 +274,23 @@ export class Weapons {
       return;
     }
     p.ammo[d.ammo] -= cost;
-    p.show(precise || d.pierce ? 'snipe' : 'shoot');
+    p.show(precise ? 'snipe' : 'shoot');
     this.aimBasis();
     const muzzle = this.muzzleWorld(new THREE.Vector3());
 
     if (d.pellets) {
-      const twin = this.current === 'harrow';
       this.cooldown = d.interval;
       this.arms.play(this.current, 'fire', 0.03);
       for (let i = 0; i < d.pellets; i++) {
         const a = rand(0, Math.PI * 2), r = Math.sqrt(Math.random()) * d.spread;
         _d.copy(_f).addScaledVector(_r, Math.cos(a) * r).addScaledVector(_u, Math.sin(a) * r).normalize();
-        this.hitscan(_o, _d, d.dmg, d.range, d.falloff, i < 6 ? muzzle : null, 0xffc080, 0.025, undefined, d.fade);
+        this.hitscan(_o, _d, d.dmg, d.range, d.falloff, i < 6 ? muzzle : null, 0xffc080, 0.025);
       }
       this.addRecoil(1);
-      G.kick += twin ? 0.075 : 0.05;
-      G.trauma = Math.min(1, G.trauma + (twin ? 0.22 : 0.14));
-      if (twin) G.sfx.harrow(); else G.sfx.shotgun();
-      G.fx.flash(muzzle, 0xffa040, twin ? 90 : 60, 0.07);
+      G.kick += 0.05;
+      G.trauma = Math.min(1, G.trauma + 0.14);
+      G.sfx.shotgun();
+      G.fx.flash(muzzle, 0xffa040, 60, 0.07);
     } else if (d.shell) {
       this.cooldown = d.interval;
       this.launch(muzzle);
@@ -317,14 +299,6 @@ export class Weapons {
       G.trauma = Math.min(1, G.trauma + 0.12);
       G.sfx.siege();
       G.fx.flash(muzzle, 0xff6a20, 60, 0.09);
-    } else if (d.pierce) {
-      this.cooldown = d.interval;
-      this.lance(muzzle);
-      this.addRecoil(1);
-      G.kick += 0.045;
-      G.trauma = Math.min(1, G.trauma + 0.16);
-      G.sfx.lance();
-      G.fx.flash(muzzle, 0x8fe8ff, 80, 0.12);
     } else if (precise) {
       this.cooldown = d.precision.interval;
       this.hitscan(_o, _f, d.precision.dmg, d.range, d.range, muzzle, 0xe4d8ff, 0.06, 0.18);
@@ -350,26 +324,6 @@ export class Weapons {
     this.flash.scale.setScalar(d.flash.size * rand(0.85, 1.15) * (precise ? 1.4 : 1));
     this.flashMat.color.set(d.flash.color);
     this.muzzleLight.color.set(d.flash.color);
-  }
-
-  // Everything in line up to the first wall, each hit a little weaker than the one before
-  lance(muzzle) {
-    const d = this.def, wall = rayWorld(_o, _f, d.range), hits = G.enemies.raycastAll(_o, _f, wall);
-    let dmg = d.dmg;
-    for (const h of hits) {
-      _hit.copy(_o).addScaledVector(_f, h.t);
-      G.enemies.damage(h.enemy, dmg * (h.head ? 1.5 : 1), _hit, _f, { source: 'gun', head: h.head });
-      dmg *= d.pierce;
-    }
-    if (hits.length) {
-      const head = hits.some((h) => h.head);
-      G.hud.hitmarker(head);
-      G.sfx.hit(head);
-    }
-    _hit.copy(_o).addScaledVector(_f, wall);
-    if (wall < d.range) { G.fx.impact(_hit); G.fx.burst(_hit, 14, [0xc8f6ff, 0x58d8ff], 6, 0.4, 0.07, 4); }
-    G.fx.tracer(muzzle, _hit, 0x58d8ff, 0.12, 0.28);
-    G.fx.tracer(muzzle, _hit, 0xf0fdff, 0.035, 0.4);
   }
 
   launch(muzzle) {
@@ -418,89 +372,14 @@ export class Weapons {
     while (this.shells.length) this.endShell(this.shells.length - 1);
   }
 
-  // ---------- Harpoon
-  // The enemy closest to the crosshair that the harpoon could reach right now
-  findHookTarget() {
-    const h = DEFS.harrow.hook;
-    let best = null, bestDot = h.cone;
-    this.aimBasis();
-    for (const e of G.enemies.list) {
-      if (e.dead || e.state === 'spawn' || e.state === 'held') continue;
-      const dist = e.center(_v).sub(_o).length();
-      if (dist > h.range || dist < h.min) continue;
-      _v.divideScalar(dist);
-      // Big or near enemies fill more of the view, so aiming anywhere at the body counts
-      const dot = _v.dot(_f), wide = Math.min(h.cone, Math.cos(Math.atan2(e.def.half, dist)));
-      if (dot < wide || (best && dot < bestDot) || rayWorld(_o, _v, dist) < dist - 0.6) continue;
-      best = e; bestDot = dot;
-    }
-    return best;
-  }
-
-  throwHook() {
-    if (this.hookCD > 0 || !this.hookTarget || G.player.climb) { G.sfx.empty(); return; }
-    this.hook = { e: this.hookTarget, t: 0, near: Infinity, stuck: 0 };
-    this.models.harrow.spike(false);
-    this.kickBack.kick(1.6);
-    this.kickPitch.kick(1.4);
-    G.player.show('kick');
-    G.sfx.harpoon();
-  }
-
-  updateHook(dt, input, handsFull) {
-    const p = G.player, h = DEFS.harrow.hook;
-    this.hookTarget = this.current === 'harrow' && !this.hook && !p.dead && !handsFull ? this.findHookTarget() : null;
-    const k = this.hook;
-    if (!k) return;
-    // Anything else the player does lets go: jumping, dashing, climbing, an execution
-    if (p.dead || handsFull || k.e.dead || k.e.state === 'held' || k.t > h.time || (k.t > h.fly && (p.dashTime > 0 || input.hit('jump')))) { this.endHook(); return; }
-    k.t += dt;
-    this.muzzleWorld(_hit);
-    k.e.center(_v);
-    const out = Math.min(1, k.t / h.fly);
-    _v.lerpVectors(_hit, _v, out);
-    this.tether.visible = this.barb.visible = true;
-    this.tether.position.copy(_hit);
-    this.tether.lookAt(_v);
-    this.tether.scale.set(1, 1, Math.max(0.01, _hit.distanceTo(_v)));
-    this.barb.position.copy(_v);
-    this.barb.quaternion.copy(this.tether.quaternion);
-    if (out < 1) return;
-    if (!p.pull) { p.pull = new THREE.Vector3(); G.sfx.hooked(k.e.pos); G.trauma = Math.min(1, G.trauma + 0.12); }
-    // Pulled to just off the ground beside the enemy, which also carries the player over lava
-    p.pull.set(k.e.pos.x - p.pos.x, k.e.pos.y + 0.5 - p.pos.y, k.e.pos.z - p.pos.z);
-    const dist = p.pull.length();
-    if (Math.hypot(p.pull.x, p.pull.z) < h.stop + k.e.def.half && Math.abs(p.pull.y) < 2.5) { this.endHook(0.3); return; }
-    // No headway for a moment means something is in between
-    if (dist < k.near - 0.05) { k.near = dist; k.stuck = 0; } else if ((k.stuck += dt) > 0.2) { this.endHook(); return; }
-    p.pull.multiplyScalar(h.speed / dist);
-  }
-
-  // Lets go of the enemy, keeping `keep` of the speed and never more than a dash would leave
-  endHook(keep = 1) {
-    if (!this.hook) return;
-    const p = G.player;
-    if (p.pull) {
-      p.pull = null;
-      const speed = p.speedH, k = Math.min(keep, 15 / Math.max(15, speed));
-      p.vel.x *= k; p.vel.z *= k;
-      p.vel.y = clamp(p.vel.y, -6, 10);
-      p.jumps = 1;
-    }
-    this.hook = null;
-    this.hookCD = DEFS.harrow.hook.cooldown;
-    this.tether.visible = this.barb.visible = false;
-    this.models.harrow.spike(true);
-  }
-
-  hitscan(o, d, dmg, range, falloffStart, muzzle, color, width, life, fade = 30) {
+  hitscan(o, d, dmg, range, falloffStart, muzzle, color, width, life) {
     const tw = rayWorld(o, d, range);
     const he = G.enemies.raycast(o, d, tw);
     let t = tw;
     if (he) {
       t = he.t;
       _hit.copy(o).addScaledVector(d, t);
-      const fall = t > falloffStart ? clamp(1 - (t - falloffStart) / fade, 0.3, 1) : 1;
+      const fall = t > falloffStart ? clamp(1 - (t - falloffStart) / 30, 0.3, 1) : 1;
       G.enemies.damage(he.enemy, dmg * fall * (he.head ? 1.5 : 1), _hit, d, { source: 'gun', head: he.head });
       G.hud.hitmarker(he.head);
       G.sfx.hit(he.head);

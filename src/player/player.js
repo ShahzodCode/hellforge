@@ -65,7 +65,6 @@ export class Player {
     this.landPush = 0; // what landDip follows, so landings press down instead of snapping
     this.lavaTick = 0;
     this.fovKick = 0;
-    this.pull = null;   // velocity the Harrow's harpoon drags the player at, see weapons.js
     this.climb = null;  // the ledge being climbed, see climb.js
     this.climbPush = 0; // seconds spent walking into a platform
     this.climbWait = 0; // seconds until the hands may grab again
@@ -154,9 +153,6 @@ export class Player {
       this.vel.x = this.dashDir.x * v;
       this.vel.z = this.dashDir.z * v;
       this.vel.y = Math.max(this.vel.y, 0) * Math.exp(-41 * dt);
-    } else if (this.pull) {
-      this.vel.lerp(this.pull, 1 - Math.exp(-16 * dt));
-      this.grounded = false; // off the floor at once, so nothing on it drags or burns
     } else {
       // ---- Walk / air control
       const hs = this.speedH;

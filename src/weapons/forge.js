@@ -1,4 +1,4 @@
-// Guns built in code: the Harrow, the Siege Launcher and the Rail Lance. Barrel along -Z.
+// Guns built in code: the Siege Launcher. Barrel along -Z.
 //
 // The hands come from slayer_arms.glb and were animated to other guns, so handles sit where those have
 // them: with `shotgun` clips the grip is near z 0.18 and the forend near -0.25, with `plasma` clips near
@@ -11,7 +11,6 @@ import { side, tube } from './gear.js';
 
 const TILE = 0.3; // viewmodel units per texture repeat
 const IRON = 0x9a9694, DARK = 0x4a4848, STEEL = 0xe4dfd8, HIDE = 0xa08a78;
-const PUMP_TRAVEL = 0.09; // as in weapons.js
 const ALONG = [Math.PI / 2, 0, 0], ACROSS = [0, 0, Math.PI / 2];
 const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 
@@ -50,51 +49,6 @@ function handle(p, z, y) {
   p.block('iron', [0.036, 0.014, 0.046], [0, y - 0.112, z + 0.04], [-0.42, 0, 0], DARK);
   p.put('iron', tube([[0, y - 0.004, z - 0.075], [0, y - 0.046, z - 0.066], [0, y - 0.05, z - 0.03], [0, y - 0.03, z - 0.008]], 0.0045, 18), [0, 0, 0], [0, 0, 0], IRON);
   p.put('iron', side([[0, 0], [0.01, 0], [0.004, -0.03], [-0.006, -0.028]], 0.009, 0.002), [0, y - 0.004, z - 0.04], [0, 0, 0], STEEL);
-}
-
-// ---------- Harrow: two six-sided barrels one above the other, clasped by ribs, a harpoon at its side
-function modelHarrow(root, mats) {
-  const BRONZE = 0x7a5a44, p = new Part('body', mats);
-  for (const y of [0.088, 0.026]) {
-    p.rod('iron', 0.029, 0.46, [0, y, -0.265], DARK, 6);
-    p.rod('blade', 0.034, 0.03, [0, y, -0.488], IRON, 6);
-    p.rod('glow', 0.021, 0.004, [0, y, -0.503], 1, 6);
-  }
-  p.block('iron', [0.018, 0.04, 0.42], [0, 0.057, -0.27], [0, 0, 0], IRON, 0.003);
-  // Ribs of bone closing round the barrels
-  for (const [z, r] of [[-0.40, 0.066], [-0.345, 0.069], [-0.12, 0.074]]) {
-    p.put('bone', new THREE.TorusGeometry(r, 0.0085, 8, 22, Math.PI * 1.25), [0, 0.057, z], [0, 0, -Math.PI * 0.125], 0xe6d8c0);
-  }
-  // Receiver: hunched back, drawn out into a spur over the hand
-  p.put('paint', side([[-0.075, -0.025], [-0.08, 0.095], [-0.04, 0.112], [0.03, 0.100], [0.09, 0.060], [0.19, 0.036], [0.215, 0.022], [0.17, 0.0], [0.10, -0.03]], 0.062, 0.010), [0, 0, 0], [0, 0, 0], BRONZE);
-  p.put('iron', side([[-0.055, 0.0], [-0.055, 0.085], [0.02, 0.080], [0.07, 0.045], [0.06, 0.0]], 0.076, 0.005), [0, 0, 0], [0, 0, 0], DARK);
-  for (const s of [-1, 1]) {
-    for (let i = 0; i < 4; i++) p.block('glow', [0.004, 0.046 - i * 0.007, 0.008], [s * 0.0385, 0.046, -0.035 + i * 0.020], [0.35, 0, 0], 1, 0.001);
-    p.bolt(s * 0.039, 0.010, -0.042).bolt(s * 0.039, 0.010, 0.045).bolt(s * 0.039, 0.074, -0.042);
-  }
-  p.put('bone', new THREE.ConeGeometry(0.011, 0.05, 7), [0, 0.148, -0.468], [-0.5, 0, 0], 0xe6d8c0); // front sight
-  p.put('iron', side([[-0.05, 0.10], [-0.02, 0.124], [-0.01, 0.10]], 0.010, 0.002), [0, 0, 0], [0, 0, 0], STEEL);
-  handle(p, 0.18, -0.005);
-  // Rail and winch the harpoon runs on
-  p.block('iron', [0.014, 0.022, 0.30], [0.050, 0.057, -0.28], [0, 0, 0], IRON, 0.003);
-  p.put('iron', new THREE.CylinderGeometry(0.034, 0.034, 0.026, 20), [0.062, 0.055, -0.085], ACROSS, DARK);
-  p.put('glow', new THREE.TorusGeometry(0.024, 0.0035, 6, 22), [0.076, 0.055, -0.085], [0, Math.PI / 2, 0]);
-  p.done(root);
-
-  const fore = new Part('fore', mats);
-  fore.put('hide', side([[-0.335, -0.012], [-0.345, 0.012], [-0.165, 0.012], [-0.16, -0.016], [-0.19, -0.040], [-0.31, -0.036]], 0.066, 0.012), [0, 0, 0], [0, 0, 0], HIDE);
-  for (const z of [-0.348, -0.158]) fore.block('iron', [0.074, 0.046, 0.013], [0, -0.008, z], [0, 0, 0], DARK, 0.003);
-  fore.done(root);
-
-  const spike = new Part('spike', mats);
-  spike.rod('blade', 0.006, 0.34, [0.064, 0.057, -0.33], STEEL, 8);
-  spike.put('blade', new THREE.ConeGeometry(0.017, 0.07, 4), [0.064, 0.057, -0.53], [-Math.PI / 2, 0, 0], STEEL);
-  for (let i = 0; i < 3; i++) {
-    const a = i / 3 * Math.PI * 2 + 0.5;
-    spike.put('blade', new THREE.ConeGeometry(0.005, 0.05, 5), [0.064 + Math.cos(a) * 0.017, 0.057 + Math.sin(a) * 0.017, -0.482], [Math.PI / 2 - Math.sin(a) * 0.55, 0, -Math.cos(a) * 0.55], IRON);
-  }
-  spike.done(root);
-  return { muzzle: [0, 0.057, -0.51], lamp: [0.09, 0.08, -0.05] };
 }
 
 // ---------- Siege Launcher: a squat furnace kettle with a bell mouth, fed by a turning five-shell drum
@@ -139,71 +93,21 @@ function modelSiege(root, mats) {
   return { muzzle: [0, DRUM.y, -0.48], lamp: [0.09, 0.12, 0.02] };
 }
 
-// ---------- Rail Lance: two long blades like a tuning fork, with charged shards hanging between them
-function modelLance(root, mats) {
-  const PALE = 0xc9d2da, p = new Part('body', mats), y = 0.035;
-  p.put('iron', side([[-0.13, -0.035], [-0.15, 0.03], [-0.10, 0.085], [0.10, 0.095], [0.30, 0.075], [0.40, 0.045], [0.41, 0.0], [0.30, -0.035]], 0.066, 0.010), [0, 0, 0], [0, 0, 0], PALE);
-  p.put('iron', side([[-0.16, -0.045], [-0.16, -0.01], [0.33, -0.01], [0.36, -0.05], [0.20, -0.055]], 0.054, 0.006), [0, 0, 0], [0, 0, 0], DARK);
-  p.put('hide', side([[-0.135, -0.05], [-0.13, -0.03], [0.045, -0.03], [0.05, -0.05], [0.02, -0.066], [-0.105, -0.064]], 0.056, 0.008), [0, 0, 0], [0, 0, 0], HIDE);
-  // Vertebrae along the back, each with a lit seam
-  for (let i = 0; i < 6; i++) {
-    p.block('iron', [0.040, 0.030, 0.026], [0, 0.094 - i * 0.004, -0.055 + i * 0.052], [0.12, 0, 0], i % 2 ? IRON : DARK, 0.004);
-    if (i < 5) p.block('glow', [0.026, 0.014, 0.010], [0, 0.092 - i * 0.004, -0.029 + i * 0.052], [0, 0, 0], 1, 0.001);
-  }
-  // Ring the blades grow from
-  p.put('iron', new THREE.TorusGeometry(0.056, 0.014, 10, 26), [0, y, -0.165], [0, 0, 0], IRON);
-  p.put('glow', new THREE.TorusGeometry(0.042, 0.004, 6, 26), [0, y, -0.178]);
-  for (const s of [-1, 1]) {
-    p.put('glow', side([[-0.08, 0.036], [-0.08, 0.044], [0.27, 0.034], [0.27, 0.028]], 0.003, 0.0008), [s * 0.0345, 0, 0]);
-    p.bolt(s * 0.035, 0.0, -0.09).bolt(s * 0.035, 0.0, 0.26).bolt(s * 0.035, 0.066, 0.12);
-  }
-  // Open shoulder stock
-  p.put('iron', tube([[0, 0.05, 0.38], [0, 0.055, 0.50], [0, -0.01, 0.525], [0, -0.06, 0.50], [0, -0.03, 0.39]], 0.011, 30), [0, 0, 0], [0, 0, 0], DARK);
-  handle(p, 0.39, -0.028);
-  p.done(root);
-
-  for (const s of [-1, 1]) {
-    const b = new Part(s < 0 ? 'railL' : 'railR', mats);
-    b.put('iron', side([[-0.15, -0.034], [-0.15, 0.034], [-0.42, 0.030], [-0.66, 0.006], [-0.67, -0.010], [-0.50, -0.022]], 0.013, 0.003), [s * 0.031, y, 0], [0, 0, 0], STEEL);
-    b.put('iron', side([[-0.15, -0.018], [-0.15, 0.018], [-0.36, 0.013], [-0.36, -0.013]], 0.008, 0.002), [s * 0.041, y, 0], [0, 0, 0], DARK);
-    b.put('glow', side([[-0.20, -0.003], [-0.20, 0.003], [-0.60, 0.002], [-0.60, -0.002]], 0.002, 0.0006), [s * 0.0235, y, 0]);
-    b.done(root);
-  }
-  const shards = new Part('shards', mats);
-  for (let i = 0; i < 4; i++) shards.put('glow', new THREE.OctahedronGeometry(0.013 - i * 0.0015, 0).scale(0.8, 1.5, 1), [0, 0, i * -0.105], [0, i * 0.7, 0]);
-  shards.done(root);
-  root.getObjectByName('shards').position.set(0, y, -0.235);
-  return { muzzle: [0, y, -0.68], lamp: [0.06, 0.09, -0.12] };
-}
-
 // ---------- Moving parts. `t` is seconds since the last shot
 const MOVES = {
   siege(find) {
     const drum = find('drum');
     return (t) => { drum.rotation.z = smooth((t - 0.22) / 0.36) * Math.PI * 2 / DRUM.n; };
   },
-  // The blades spring apart and close again as the next shot charges, so the gun shows when it is ready
-  lance(find) {
-    const l = find('railL'), r = find('railR'), shards = find('shards');
-    return (t, interval) => {
-      const charge = smooth(t / interval), gap = (1 - charge) * 0.02 * smooth(t / 0.05 + 0.4);
-      l.position.x = -gap; r.position.x = gap;
-      shards.scale.setScalar(0.25 + 0.75 * charge);
-      shards.rotation.z = G.time * 0.8;
-    };
-  },
 };
 
 const BUILD = {
-  harrow: { model: modelHarrow, glow: 0xff9a1e, power: [1.1, 5] },
   siege: { model: modelSiege, glow: 0xff3a0a, power: [1.5, 6] },
-  lance: { model: modelLance, glow: 0x58d8ff, power: [1.6, 6] },
 };
 export const isForged = (name) => name in BUILD;
 
 const protos = {};
-// Same interface as fitModel() in models.js, plus `cycle(t, interval)` for parts that move by themselves
-// and `spike(on)`, which shows the Harrow's harpoon in its rail.
+// Same interface as fitModel() in models.js, plus `cycle(t, interval)` for parts that move by themselves.
 export function buildForged(name) {
   const cfg = BUILD[name];
   if (!protos[name]) {
@@ -216,13 +120,11 @@ export function buildForged(name) {
   const muzzle = new THREE.Object3D();
   muzzle.position.set(...proto.muzzle);
   group.add(muzzle);
-  const fore = find('fore'), spike = find('spike'), [idle, hot] = cfg.power;
+  const [idle, hot] = cfg.power;
   return {
     group, muzzle, lamp: new THREE.Vector3(...proto.lamp),
     glow(t) { for (const o of lit) o.material.emissiveIntensity = idle + (hot - idle) * t; },
-    slide(t) { fore?.position.set(0, 0, PUMP_TRAVEL * t); },
-    setPart(v) { fore?.position.copy(v); },
+    slide() {}, setPart() {}, // no forend or magazine that a hand moves
     cycle: MOVES[name]?.(find),
-    spike(on) { if (spike) spike.visible = on; },
   };
 }

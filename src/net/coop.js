@@ -9,7 +9,7 @@
 //                             g id   takes hold of it (execution, ripper)     k id how   finished it that way
 //                             i id id ...   set on fire
 //   from the host to guests   k id how player   died        c id cue   see CUES in enemies.js
-//                             f x y z vx vy vz   fireball    o x y z radius damage   shockwave
+//                             f x y z vx vy vz kind target   shot    o x y z radius damage   shockwave
 //                             h player damage x y z nx nz push lift   an attack that should hit that player
 //   from anyone               b x y z radius   explosion     r player   helped them up
 // Rarer messages: { t: 'go', r } starts a run, { t: 'end', ... } ends it with the results.
@@ -19,7 +19,7 @@ import { rayWorld } from '../world/collision.js';
 import { Avatar, loadAvatars, snapshotOf } from '../player/avatar.js';
 import { dropClimb } from '../player/climb.js';
 import { DEFS } from '../weapons/defs.js';
-import { strikePlayer } from '../enemies/brute.js';
+import { strikePlayer } from '../enemies/attacks.js';
 import { packEnemies, followEnemies } from './world.js';
 
 export const COLORS = [0x5f9f3a, 0xd2452a, 0x3f86d8, 0xe0a92c]; // by player number
@@ -31,8 +31,8 @@ const HELP = { reach: 2.8, time: 2.5, health: 50 };
 const DODGED = 4.5;      // metres; whoever is farther from the attacker than this got away in time
 const SOURCES = ['gun', 'explosion'];
 const SHOT = { // how other players' shots look: rays drawn, spread, colour, width
-  scattergun: [4, 0.075, 0xffc080, 0.025, 'shotgun'], harrow: [6, 0.095, 0xffc080, 0.025, 'harrow'],
-  pulse: [1, 0.012, 0xb89aff, 0.022, 'rifle'], lance: [1, 0, 0x58d8ff, 0.12, 'lance'],
+  scattergun: [4, 0.075, 0xffc080, 0.025, 'shotgun'],
+  pulse: [1, 0.012, 0xb89aff, 0.022, 'rifle'],
 };
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
@@ -50,7 +50,7 @@ class Mate {
     this.avatar = null;
     loadAvatars().then(() => {
       if (this.gone) return;
-      this.avatar = new Avatar(G.scene, { name, color: this.color });
+      this.avatar = new Avatar(G.scene, { color: this.color }); // the standard suit; the colour tells who it is
       this.avatar.root.visible = false;
       G.renderer.compileAsync(this.avatar.root, G.camera, G.scene).catch(() => {}); // shaders ready before the first look
     }).catch((err) => console.warn('[coop] player model failed to load', err));
@@ -96,7 +96,6 @@ class Mate {
     // Players can walk through each other: no looking at a model from inside
     this.avatar.root.visible = Math.hypot(this.avatar.pos.x - G.camera.position.x, this.avatar.pos.z - G.camera.position.z) > 0.6 || Math.abs(this.avatar.pos.y - G.player.pos.y) > 2;
     this.avatar.update(dt);
-    if (this.avatar.tag) this.avatar.tag.material.depthTest = !this.dead; // the fallen can be found through walls
   }
 
   stepOut() {
@@ -165,7 +164,7 @@ export class Coop {
       m?.leave();
       this.mates.delete(n.id);
       this.recount();
-    } else if (n.t === 'closed') { this.on.closed('The host has left, so the room is closed.'); return; }
+    } else if (n.t === 'closed') { this.on.closed('The host has left, so the lobby is closed.'); return; }
     this.on.changed();
   }
 
@@ -278,8 +277,8 @@ export class Coop {
       if (e.mine && v[2] !== this.id) G.abilities.lose(e);
       en.kill(e, v[1], v[2]);
     } else if (kind === 'c') { const e = en.find(v[0]); if (e) en.cue(e, v[1]); }
-    else if (kind === 'f') en.addFireball(new THREE.Vector3(v[0], v[1], v[2]), new THREE.Vector3(v[3], v[4], v[5]));
-    else if (kind === 'o') en.rings.spawn(_a.set(v[0], v[1], v[2]), v[3], v[4]);
+    else if (kind === 'f') en.attacks.shoot(v[6], _a.set(v[0], v[1], v[2]), _b.set(v[3], v[4], v[5]), v[7]);
+    else if (kind === 'o') en.attacks.rings.spawn(_a.set(v[0], v[1], v[2]), v[3], v[4]);
     else if (kind === 'h' && v[0] === this.id) {
       const [, dmg, x, y, z, nx, nz, push, lift] = v, p = G.player;
       _a.set(x, y, z);
@@ -311,10 +310,10 @@ export class Coop {
     const [rays, spread, color, width, sound] = SHOT[s.gun], fine = s.gun === 'pulse' && name === 'snipe';
     for (let i = 0; i < rays; i++) {
       _b.copy(dir).add(_c.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(spread * 0.7)).normalize();
-      const wall = rayWorld(eye, _b, d.range), hit = d.pierce ? null : G.enemies.raycast(eye, _b, wall);
+      const wall = rayWorld(eye, _b, d.range), hit = G.enemies.raycast(eye, _b, wall);
       const end = _a.copy(eye).addScaledVector(_b, hit ? hit.t : wall);
       if (!hit && wall < d.range) G.fx.impact(end);
-      G.fx.tracer(muzzle, end, color, fine ? 0.06 : width, fine ? 0.18 : d.pierce ? 0.28 : undefined);
+      G.fx.tracer(muzzle, end, color, fine ? 0.06 : width, fine ? 0.18 : undefined);
     }
     if (sound !== 'rifle' || !G.sfx.throttle(`mate${mate.id}`, 130)) G.sfx.at(mate.pos, () => G.sfx[fine ? 'precision' : sound]());
   }

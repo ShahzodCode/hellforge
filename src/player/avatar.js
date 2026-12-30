@@ -1,7 +1,7 @@
-// A player as the others see them: the whole Slayer with every move, driven by a small snapshot.
+// A player as the others see them: the whole marine with every move, driven by a small snapshot.
 //
 //   await loadAvatars();                                 // once, before the first one is made
-//   const a = new Avatar(scene, { name, color });
+//   const a = new Avatar(scene, { color, look });  // look: see look.js. color: a teammate's, for stripes and edge
 //   a.apply(snapshot);  a.update(dt);                    // apply whenever one arrives, update every frame
 //   a.dispose();
 //
@@ -13,18 +13,20 @@
 //   climb null | { x, y, z, nx, nz, hold }   the edge held (x z on the wall's face, y its top), the way
 //                                  the wall faces, and whether the player just hangs there
 //
-// The file comes from scripts/blender/slayer_player_clips.py. Its clips form two layers, legs and upper body,
+// The file comes from scripts/blender/build_marine.py (job rig_export). Its clips form two layers, legs and upper body,
 // that play at the same time; hanging, climbing, the chainsaw and deaths use the whole body.
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { G, clamp, damp } from '../core/state.js';
 import { loadGLTF } from '../core/assets.js';
 import { level } from '../core/quality.js';
-import { addModelLods, simpleShadow, simpleBeyond } from '../core/lod.js';
+import { addLods, addModelLods, simpleShadow, simpleBeyond } from '../core/lod.js';
 import { DEFS, ORDER } from '../weapons/defs.js';
 import { loadGun, buildFlash } from '../weapons/models.js';
+import { tidyLook, PAINT, GLOW, FINISH } from './look.js';
 
-const URL = 'assets/models/player/slayer_player.glb';
+const URL = 'assets/models/player/marine_player.glb';
 const LOWER = ['hips', 'spine1', 'spine2', 'thigh', 'shin', 'foot', 'toe'];
 const LEGS = ['stand', 'run_f', 'run_b', 'run_l', 'run_r', 'air_up', 'air_down', 'dash', 'land'];
 const WHOLE = ['hang', 'climb', 'saw', 'death', 'death_front'];
@@ -55,7 +57,17 @@ let kit = null, loading = null;
 
 export function loadAvatars() {
   return loading ??= loadGLTF(URL).then((gltf) => {
-    addModelLods(gltf.scene, level().flat ? 0.018 : 0.011);
+    // The file has every mask piece; an avatar gets the body, and a head put together from its look
+    const pieces = {}, all = [];
+    let bandLift = null;
+    gltf.scene.traverse((o) => { if (o.isMesh) all.push(o); if (o.userData.bandLift) bandLift = JSON.parse(o.userData.bandLift); });
+    for (const o of all) {
+      const part = o.name.replace(/_\d+$/, ''); // a mesh with two materials comes as name_1 and name_2
+      if (part === 'body') continue;
+      (pieces[part] ??= []).push(o);
+      o.removeFromParent();
+    }
+    const cell = addModelLods(gltf.scene, level().flat ? 0.018 : 0.011, 0.02, (m) => m.material.name === 'marine_eyes');
     // Tracks that never change anything are left out: only a few bones move, the rest just turn
     const clips = {};
     for (const clip of gltf.animations) {
@@ -67,76 +79,112 @@ export function loadAvatars() {
       });
       clips[clip.name] = new THREE.AnimationClip(clip.name, clip.duration, tracks);
     }
-    kit = { scene: gltf.scene, clips, flash: buildFlash() };
+    kit = { scene: gltf.scene, clips, flash: buildFlash(), pieces, bandLift, cell };
   });
 }
 
-// Armour paint: the green of the plates is swapped for the player's colour, dirt and wear stay
+// The helmet with the chosen mask pieces as one shape: { suit, eyes }. Made once per combination
+const heads = new Map();
+function headShape({ mouth, eyes, band }) {
+  const key = `${mouth} ${eyes} ${band}`;
+  if (!heads.has(key)) {
+    const suit = [], glow = [];
+    for (const name of ['helmet', 'mask', `mouth_${mouth}`, `eyes_${eyes}`, `band_${band}`]) {
+      for (const m of kit.pieces[name]) {
+        const lift = name.startsWith('band') ? kit.bandLift[eyes][band] : 0; // clear of tall eyes
+        (m.material.name === 'marine_eyes' ? glow : suit).push(lift ? m.geometry.clone().translate(0, lift, 0) : m.geometry);
+      }
+    }
+    const shape = { suit: mergeGeometries(suit), eyes: mergeGeometries(glow) };
+    addLods(shape.suit, kit.cell, 0.02);
+    heads.set(key, shape);
+  }
+  return heads.get(key);
+}
+
+// The textures hold dirt, bare metal and cloth but no paint. Their alpha says how much paint shows (KEEP in
+// marine_rig.py), and each corner knows which of the look's five paints it takes, so any colour gets the same wear.
 function paintable(mat, uniforms) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', /* glsl */`#include <common>
+        attribute float _slot;
+        uniform vec3 uPaints[5];
+        uniform vec2 uFinishes[5];
+        varying vec3 vPaint;
+        varying vec2 vFinish;`)
+      .replace('#include <uv_vertex>', /* glsl */`#include <uv_vertex>
+        int slot = int(_slot + 0.5);
+        vPaint = uPaints[slot];
+        vFinish = uFinishes[slot];`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uPaint, uHurt;')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uEdge, uHurt;\nvarying vec3 vPaint;\nvarying vec2 vFinish;')
       .replace('#include <map_fragment>', /* glsl */`#include <map_fragment>
-        vec3 suit = diffuseColor.rgb;
-        float green = smoothstep(0.68, 0.86, suit.g / max(suit.r, 0.002)) * (1.0 - smoothstep(0.28, 0.5, suit.b / max(suit.g, 0.002))) * smoothstep(0.015, 0.05, suit.g);
-        diffuseColor.rgb = mix(suit, uPaint * suit.g * 4.2, green);`)
-      // A thin edge of the same colour keeps players apart from the rocks behind them
+        float painted = clamp((1.0 - diffuseColor.a) / 0.75, 0.0, 1.0);
+        diffuseColor.rgb += vPaint * painted;
+        diffuseColor.a = 1.0;`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor += (vFinish.y - 0.58) * painted;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor += (vFinish.x - 0.1) * painted;')
+      // A thin edge of the player's colour keeps players apart from the rocks behind them
       .replace('#include <emissivemap_fragment>', /* glsl */`#include <emissivemap_fragment>
         float edge = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
-        totalEmissiveRadiance += uHurt + uPaint * edge * edge * edge * edge * 0.4;`);
+        totalEmissiveRadiance += uHurt + uEdge * edge * edge * edge * edge * 0.4;`);
   };
   mat.customProgramCacheKey = () => 'player-suit';
 }
 
-function nameTag(name, color) {
-  const c = document.createElement('canvas'), x = c.getContext('2d');
-  c.width = 512; c.height = 96;
-  x.font = '700 58px "Chakra Petch", "Rajdhani", "Segoe UI", sans-serif';
-  x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.lineWidth = 10; x.lineJoin = 'round'; x.strokeStyle = 'rgba(10,3,1,0.85)';
-  x.strokeText(name, 256, 48, 490);
-  x.fillStyle = `#${new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.45).getHexString()}`;
-  x.fillText(name, 256, 48, 490);
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, toneMapped: false, fog: false }));
-  s.scale.set(1.5, 1.5 * 96 / 512, 1);
-  return s;
-}
-
 export class Avatar {
-  constructor(scene, { name = '', color = 0x5f8f3a } = {}) {
+  // `self` is this player's own figure: on the title screen, and as a shadow. `near`: metres at full detail
+  constructor(scene, { color = null, look = null, self = false, near = level().flat ? 0 : level().lite ? 4 : level().rich ? 12 : 8 } = {}) {
     this.scene = scene;
-    G.avatars.push(this);
+    this.self = self;
+    if (!self) G.avatars.push(this);
     this.root = new THREE.Group();
     this.model = SkeletonUtils.clone(kit.scene);
     this.root.add(this.model);
     scene.add(this.root);
 
     // ---- Look
-    this.uniforms = { uPaint: { value: new THREE.Color(color) }, uHurt: { value: new THREE.Color(0, 0, 0) } };
+    this.uniforms = {
+      uPaints: { value: Array.from({ length: 5 }, () => new THREE.Color()) }, uFinishes: { value: Array.from({ length: 5 }, () => new THREE.Vector2()) },
+      uEdge: { value: new THREE.Color() }, uHurt: { value: new THREE.Color(0, 0, 0) },
+    };
     this.mats = [];
     this.skeletons = new Set();
     this.bones = {};
     this.root.updateMatrixWorld(true);
-    this.model.traverse((o) => {
-      if (o.isBone) this.bones[o.name] = o;
-      if (!o.isMesh) return;
+    const body = [];
+    this.model.traverse((o) => { if (o.isBone) this.bones[o.name] = o; else if (o.isMesh) body.push(o); });
+    this.look = tidyLook(look);
+    const shape = headShape(this.look), own = (from, paint) => {
+      const m = from.clone();
+      m.alphaTest = 0; m.transparent = false;
+      if (paint) paintable(m, this.uniforms);
+      this.mats.push(m);
+      return m;
+    };
+    this.glow = own(kit.pieces.eyes_recluse.find((m) => m.material.name === 'marine_eyes').material, false);
+    const add = (geo, mat) => {
+      const m = new THREE.SkinnedMesh(geo, mat), like = body[0];
+      m.position.copy(like.position); m.quaternion.copy(like.quaternion); m.scale.copy(like.scale);
+      like.parent.add(m);
+      m.bind(like.skeleton, like.bindMatrix);
+      return m;
+    };
+    this.head = add(shape.suit, own(kit.pieces.helmet[0].material, true));
+    this.eyes = add(shape.eyes, this.glow);
+    for (const o of body) o.material = o.material.name === 'marine_eyes' ? this.glow : own(o.material, true);
+    this.root.updateMatrixWorld(true);
+    for (const o of [...body, this.head, this.eyes]) {
       o.castShadow = o.receiveShadow = true;
       simpleShadow(o);
-      simpleBeyond(o, level().flat ? 0 : level().lite ? 4 : level().rich ? 12 : 8);
+      simpleBeyond(o, near);
       o.boundingSphere = BOUNDS.clone().applyMatrix4(_mat.copy(o.matrixWorld).invert());
-      const visor = o.material.name === 'player_visor';
-      o.material = o.material.clone();
-      if (visor) o.material.emissive.set(color).multiplyScalar(0.9); else paintable(o.material, this.uniforms);
-      this.mats.push(o.material);
-      if (o.skeleton) this.skeletons.add(o.skeleton);
-    });
-    if (name) {
-      this.tag = nameTag(name, color);
-      this.root.add(this.tag);
+      this.skeletons.add(o.skeleton);
     }
+    this.wear(look, color);
+    this.top = 2.1; // where the name goes, see ui/coop-ui.js
 
     // ---- Things in the hands ride on the `gun` bone; `part` is the pump or magazine, relative to it
     const { gun, part } = this.bones;
@@ -202,6 +250,23 @@ export class Avatar {
   get pos() { return this.root.position; }
   // For the contact shadow, see fx/blobs.js
   get blob() { return this.root.visible && this.state && !this.state.dead ? 0.42 : 0; }
+
+  // Puts on a look. A teammate's `color` replaces the stripes, so everyone can be told apart
+  wear(look, color = null) {
+    this.look = look = tidyLook(look);
+    const u = this.uniforms, stripes = color === null ? null : new THREE.Color(color).multiplyScalar(0.94);
+    [look.armorColor, look.stripesColor, look.maskColor, look.mouthColor, look.bandColor].forEach((c, i) => {
+      const steel = c === 'steel' && !(i === 1 && stripes);
+      if (i === 1 && stripes) u.uPaints.value[i].copy(stripes); else u.uPaints.value[i].fromArray(PAINT[c]);
+      u.uFinishes.value[i].fromArray(steel ? FINISH.steel : FINISH.paint);
+    });
+    u.uEdge.value.copy(u.uPaints.value[1]);
+    this.glow.color.fromArray(GLOW[look.eyesColor]);
+    this.glow.emissive.copy(this.glow.color);
+    const shape = headShape(look);
+    this.head.geometry = shape.suit;
+    this.eyes.geometry = shape.eyes;
+  }
 
   // Takes a new snapshot. `smooth` glides to it, which hides the gaps between network messages.
   apply(s, smooth = true) {
@@ -279,7 +344,7 @@ export class Avatar {
 
     const hurt = this.uniforms.uHurt.value;
     hurt.multiplyScalar(Math.exp(-12 * dt));
-    if (this.tag) this.tag.position.y = damp(this.tag.position.y || 2.25, s.dead ? 0.9 : c ? 2.5 : 2.25, 8, dt);
+    this.top = damp(this.top, s.dead ? 0.9 : c ? 2.4 : 2.1, 8, dt);
   }
 
   // Chooses the clips of both layers and how much of each
@@ -382,7 +447,7 @@ export class Avatar {
     if (sawing && !this.saw) this.saw = this.copySaw();
     if (this.saw) {
       this.saw.visible = sawing;
-      if (sawing) G.weapons.saw.run(dt * 9); // the chain's links are shared with the first-person saw
+      if (sawing && !this.self) G.weapons.saw.run(dt * 9); // the chain's links are shared with the first-person saw
     }
 
     this.flashT = Math.max(0, this.flashT - dt);
@@ -457,13 +522,12 @@ export class Avatar {
 
   dispose() {
     this.gone = true;
-    G.avatars.splice(G.avatars.indexOf(this), 1);
+    if (G.avatars.includes(this)) G.avatars.splice(G.avatars.indexOf(this), 1);
     this.scene.remove(this.root, this.flash);
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.model);
     for (const m of this.mats) m.dispose();
     for (const s of this.skeletons) s.dispose();
-    if (this.tag) { this.tag.material.map.dispose(); this.tag.material.dispose(); }
   }
 }
 let UPPER = null;

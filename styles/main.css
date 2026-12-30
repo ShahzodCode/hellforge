@@ -21,8 +21,24 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0302; col
 #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
   background: radial-gradient(ellipse at center, rgba(40,8,2,.72), rgba(5,1,0,.94)); transition: background .25s; }
 #overlay.hidden { display: none; }
-/* Title: dark behind the text, clear at the side where the character stands */
-#overlay.title { background: linear-gradient(90deg, rgba(5,1,0,.86), rgba(30,6,2,.74) 58%, rgba(20,5,2,.12) 80%); }
+/* Main menu: the marine stands a little left of the middle, the buttons are on the right */
+#overlay.title { justify-content: flex-end; cursor: grab; touch-action: none;
+  background: linear-gradient(270deg, rgba(5,1,0,.88), rgba(20,5,2,.66) 26%, rgba(20,5,2,0) 52%), linear-gradient(90deg, rgba(5,1,0,.5), rgba(5,1,0,0) 26%); }
+#overlay.title:active { cursor: grabbing; }
+#overlay.title .panel { width: 420px; margin-right: clamp(0px, 4vw, 90px); padding: 24px; cursor: default; transition: transform .38s cubic-bezier(.2,.8,.2,1), opacity .25s; }
+#overlay.title .panel h1 { font-size: 58px; letter-spacing: 9px; padding-left: 9px; }
+#overlay.title .panel h1 span { font-size: 20px; letter-spacing: 16px; padding-left: 16px; }
+#overlay.title .btn { width: 320px; }
+#overlay.title.withSettings .panel { transform: none; }
+/* Customising: the buttons make room, the marine takes the right side */
+#overlay.title.customizing { background: linear-gradient(90deg, rgba(5,1,0,.6), rgba(5,1,0,0) 60%); }
+#overlay.title.customizing .panel { transform: translateX(60px); opacity: 0; visibility: hidden; pointer-events: none; }
+/* Narrow windows: the marine above, the buttons below */
+@media (max-width: 820px) {
+  #overlay.title { justify-content: center; align-items: flex-end; background: linear-gradient(0deg, rgba(5,1,0,.9), rgba(20,5,2,.6) 45%, rgba(20,5,2,0) 62%); }
+  #overlay.title .panel { width: 100%; max-width: 420px; margin: 0; padding: 12px; }
+  #overlay.title .loop { display: none; }
+}
 #overlay.title.hidden { display: none; }
 #overlay.pause { background: radial-gradient(ellipse at center, rgba(20,6,2,.35), rgba(5,1,0,.78)); }
 .panel { text-align: center; max-width: 760px; padding: 32px; transition: transform .38s cubic-bezier(.2,.8,.2,1); }

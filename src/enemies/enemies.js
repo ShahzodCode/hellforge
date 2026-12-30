@@ -8,24 +8,24 @@ import { skin, buildHusk, buildSpitter } from './models.js';
 import { createRig, preloadRigs } from './rigged.js';
 import { Blobs } from '../fx/blobs.js';
 import { surfaceMaterial } from '../core/quality.js';
-import { buildBrute, bruteGlow, warmUpBrute, animateBrute, aiBrute, crash, Rings } from './brute.js';
+import { buildBrute, bruteGlow, warmUpBrute, animateBrute, aiBrute, crash } from './brute.js';
+import { Attacks } from './attacks.js';
 import { followHost } from '../net/world.js';
 
 const CORPSE_TIME = 3.2; // seconds a body stays before it has sunk away
+const HOP = { speed: 8, time: 0.34, min: 5, max: 22, every: [3, 6] }; // the spitter's leap aside
 const HOLD_LIMIT = 3;    // seconds another player may hold an enemy; longer means they are gone
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
-const fireMat = new THREE.MeshBasicMaterial({ color: 0xff7a1a, toneMapped: false });
-const fireCoreMat = new THREE.MeshBasicMaterial({ color: 0xfff0a0, toneMapped: false });
-const fireGeo = new THREE.IcosahedronGeometry(0.3, 1);
-const fireCoreGeo = new THREE.IcosahedronGeometry(0.16, 0);
 
 // Moments of an attack that are seen and heard. The host's AI gives them, and guests repeat them (net/coop.js).
 const CUES = {
-  shriek(e) { e.attackT = 0.38; G.sfx.shriek(e.pos); e.rigged?.once('attack'); },
+  shriek(e) { e.attackT = 0.38; G.sfx.shriek(e.pos, e.voice); e.rigged?.once('attack'); },
   charge(e) { e.attackT = 0.6; G.sfx.charge(e.pos); e.rigged?.once('attack'); },
   swipe(e) { e.meleeT = 0.2; e.rigged?.once('melee'); },
-  claw(e) { G.sfx.claw(e.pos); },
+  hopl(e) { e.rigged?.once('hop_l', 0.06); G.sfx.hop(e.pos); }, // a leap to its own left or right
+  hopr(e) { e.rigged?.once('hop_r', 0.06); G.sfx.hop(e.pos); },
+  claw(e) { G.sfx.claw(e.pos); G.enemies.attacks.slash(e); },
   roar(e) { G.sfx.roar(e.pos); },
   leap(e) { G.sfx.pad(e.pos); },
   thud(e) { G.sfx.slam(e.pos); },
@@ -65,6 +65,10 @@ class Enemy {
     this.detourSign = 1;
     this.walk = rand(0, 6);
     this.voiceT = rand(1, 5); // seconds until the next idle growl
+    this.voice = rand(0.85, 1.18); // how high it sounds
+    this.hopT = 0;            // spitter: seconds left of a leap to the side, its direction, and time until it may do it again
+    this.hopX = this.hopZ = 0;
+    this.hopCD = rand(2, 5);
     this.mat = skin(type === 'husk' ? 0xb08a6a : 0x8a4a56);
     this.handMat = type === 'brute' ? bruteGlow() : surfaceMaterial({ color: 0x441100, emissive: 0xff5a00, emissiveIntensity: 0.6, flatShading: true });
     this.rigged = createRig(type);
@@ -76,13 +80,6 @@ class Enemy {
     this.chargeCD = rand(1.5, 3);
     this.dirX = this.dirZ = 0;
     this.grounded = this.hitWall = false;
-    if (this.rigged && type === 'spitter') {
-      // Fireball that grows in the throwing hand during the wind-up
-      this.charge = new THREE.Group();
-      this.charge.add(new THREE.Mesh(fireGeo, fireMat), new THREE.Mesh(fireCoreGeo, fireCoreMat));
-      this.charge.visible = false;
-      this.rig.root.add(this.charge);
-    }
     this.mesh = this.rig.root;
     this.mesh.position.copy(this.pos);
     this.shown = 0;       // 0..1 while arriving, then 1
@@ -101,9 +98,8 @@ export class Enemies {
   constructor(scene) {
     this.scene = scene;
     this.list = [];
-    this.fireballs = [];
     this.corpses = [];
-    this.rings = new Rings(scene);
+    this.attacks = new Attacks(scene);
     this.blobs = new Blobs(scene);
     this.entrances = new Entrances(scene);
     this.entrances.warmUp(true);
@@ -181,7 +177,7 @@ export class Enemies {
 
       if (guest) {
         if (e.state === 'spawn') this.arrive(e);
-        else if (e.state === 'active' && (e.voiceT -= dt) <= 0) { e.voiceT = rand(3.5, 8); G.sfx.growl(e.type, e.pos); }
+        else if (e.state === 'active' && (e.voiceT -= dt) <= 0) { e.voiceT = rand(3.5, 8); G.sfx.growl(e.type, e.pos, e.voice); }
         if (e.type === 'spitter') e.handMat.emissiveIntensity = 0.6 + (e.attackT > 0 ? (1 - e.attackT / 0.6) * 4 : 0);
         followHost(e, dt);
       } else if (e.state === 'spawn') {
@@ -189,9 +185,9 @@ export class Enemies {
         this.arrive(e);
         if (e.shown >= 1 && e.t >= ENTRANCE) e.state = 'active';
       } else if (e.state === 'active') {
-        if ((e.voiceT -= dt) <= 0) { e.voiceT = rand(3.5, 8); G.sfx.growl(e.type, e.pos); }
+        if ((e.voiceT -= dt) <= 0) { e.voiceT = rand(3.5, 8); G.sfx.growl(e.type, e.pos, e.voice); }
         if (e.type === 'husk') this.aiHusk(e, dt, p);
-        else if (e.type === 'brute') aiBrute(e, dt, p, this, this.rings);
+        else if (e.type === 'brute') aiBrute(e, dt, p, this, this.attacks.rings);
         else this.aiSpitter(e, dt, p);
       } else if (e.state === 'stagger') {
         e.staggerT -= dt;
@@ -252,8 +248,7 @@ export class Enemies {
     }
 
     this.list = this.list.filter((e) => !e.dead);
-    this.updateFireballs(dt);
-    this.rings.update(dt);
+    this.attacks.update(dt);
     this.updateCorpses(dt);
     this.blobs.update(this.list);
   }
@@ -267,7 +262,7 @@ export class Enemies {
   }
 
   // Walking speed. Those left far behind hurry, or a fast player would never meet them again
-  pace(e, dist) { return e.def.speed * (1 + clamp((dist - 18) / 16, 0, 1) * 0.6); }
+  pace(e, dist) { return e.def.speed * (1 + clamp((dist - 18) / 16, 0, 1) * (e.def.hurry ?? 0.6)); }
 
   // Desired movement direction toward `target` with detours and lava avoidance.
   steer(e, dirX, dirZ, dt) {
@@ -333,6 +328,22 @@ export class Enemies {
       if (e.attackT <= 0) { this.throwFireball(e, p); e.handMat.emissiveIntensity = 0.6; }
       return;
     }
+    e.hopCD -= dt;
+    if (e.hopT > 0) {
+      e.hopT -= dt;
+      const [hx, hz] = this.steer(e, e.hopX, e.hopZ, dt);
+      this.accelerate(e, hx, hz, HOP.speed, dt * 2);
+      return;
+    }
+    // Now and then it leaps aside instead of only circling. Its left is (nz, -nx)
+    if (e.hopCD <= 0 && e.grounded && e.meleeT <= 0 && dist > HOP.min && dist < HOP.max) {
+      e.hopCD = rand(...HOP.every);
+      e.hopT = HOP.time;
+      const side = -e.strafe;
+      e.hopX = nz * side; e.hopZ = -nx * side;
+      this.cue(e, side > 0 ? 'hopl' : 'hopr');
+      return;
+    }
     if (dist < 2.4 && Math.abs(dy) < 1.8 && e.cool <= 0) {
       this.cue(e, 'swipe');
       e.cool = 1.4;
@@ -369,45 +380,7 @@ export class Enemies {
     const origin = new THREE.Vector3(e.pos.x, e.pos.y + 2.0, e.pos.z);
     // Leave from the throwing hand unless it is poking into a wall
     if (e.rigged?.handWorld(_v) && !pointInSolid(_v)) origin.copy(_v);
-    const target = p.chest(new THREE.Vector3());
-    const speed = 19;
-    const t = origin.distanceTo(target) / speed;
-    target.addScaledVector(p.vel, t * 0.6); // partial lead so strafing still works
-    const vel = target.sub(origin).normalize().multiplyScalar(speed);
-    this.addFireball(origin, vel);
-    if (G.net?.host) G.net.tell('f', ...[...origin.toArray(), ...vel.toArray()].map((v) => Math.round(v * 100) / 100));
-  }
-
-  addFireball(origin, vel) {
-    const mesh = new THREE.Group();
-    mesh.add(new THREE.Mesh(fireGeo, fireMat), new THREE.Mesh(fireCoreGeo, fireCoreMat));
-    mesh.position.copy(origin);
-    this.scene.add(mesh);
-    this.fireballs.push({ mesh, pos: origin, vel, life: 4, sound: G.sfx.fireball(origin) });
-    G.sfx.spit(origin);
-  }
-
-  // Everyone sees the same fireballs and decides for themselves whether they were hit
-  updateFireballs(dt) {
-    const everyone = team();
-    for (let i = this.fireballs.length - 1; i >= 0; i--) {
-      const f = this.fireballs[i];
-      f.life -= dt;
-      f.pos.addScaledVector(f.vel, dt);
-      f.mesh.position.copy(f.pos);
-      f.sound.move(f.pos);
-      f.mesh.rotation.x += dt * 8; f.mesh.rotation.y += dt * 6;
-      if (Math.random() < 0.8) G.fx.spark(f.pos, _v.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)), 0.35, rand(0.08, 0.16), Math.random() < 0.5 ? 0xff5a00 : 0xffaa30, -1, 2);
-      const struck = everyone.find((p) => !p.dead && p.chest(_c).distanceTo(f.pos) < 0.85);
-      if (struck || f.life <= 0 || pointInSolid(f.pos)) {
-        if (struck === G.player) struck.damage(16, f.pos);
-        G.fx.burst(f.pos, 25, [0xff5a00, 0xffc040, 0x552200], 6, 0.5, 0.14, 5);
-        G.fx.flash(f.pos, 0xff6a00, 40, 0.15);
-        f.sound.stop();
-        this.scene.remove(f.mesh);
-        this.fireballs.splice(i, 1);
-      }
-    }
+    this.attacks.cast('fire', origin, p);
   }
 
   animate(e, dt) {
@@ -466,19 +439,11 @@ export class Enemies {
     else if (e.state === 'spawn' && !r.burn) r.loop('run', 1.1, 0.05); // arms work it out of the ground
     else r.locomote(e.vel, e.mesh.rotation.y, e.def.speed);
     r.update(dt);
+    if (r.stepped() && e.grounded) G.sfx.step(e.type, e.pos);
+    if (e.type === 'spitter' && e.attackT > 0 && r.handWorld(_v)) this.attacks.hold('fire', _v, 0.15 + (1 - e.attackT / 0.6) * 0.85);
     if (e.state === 'held') {
       e.mesh.position.x += rand(-0.04, 0.04);
       e.mesh.position.z += rand(-0.04, 0.04);
-    }
-
-    if (e.charge) {
-      e.charge.visible = e.attackT > 0;
-      if (e.charge.visible) {
-        r.handWorld(e.charge.position);
-        e.mesh.worldToLocal(e.charge.position);
-        e.charge.scale.setScalar(0.15 + (1 - e.attackT / 0.6) * 0.85);
-        e.charge.rotation.x += dt * 8;
-      }
     }
 
     // Same priority as the procedural rigs: hit flash > stagger pulse > burning
@@ -514,7 +479,7 @@ export class Enemies {
   disposeBody(e) {
     this.scene.remove(e.mesh);
     if (e.rig.dispose) e.rig.dispose();
-    else e.mesh.traverse((o) => { if (o.geometry && o.geometry !== fireGeo) o.geometry.dispose(); });
+    else e.mesh.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     e.mat.dispose();
     e.handMat.dispose();
   }
@@ -528,11 +493,6 @@ export class Enemies {
       if (hit && (!best || hit.t < best.t)) best = hit;
     }
     return best;
-  }
-
-  // Everything along the ray, nearest first
-  raycastAll(o, d, maxT) {
-    return this.list.map((e) => this.rayEnemy(e, o, d, maxT)).filter(Boolean).sort((a, b) => a.t - b.t);
   }
 
   rayEnemy(e, o, d, maxT) {
@@ -579,6 +539,7 @@ export class Enemies {
     } else if (e.rigged && e.state === 'active' && opts.source !== 'burn' && amount >= 7 && e.rigged.locked <= 0 && e.t - (e.lastFlinch || 0) > 0.7) {
       e.lastFlinch = e.t;
       e.rigged.once('hit', 0.05);
+      G.sfx.pain(e.type, e.pos, e.voice);
     }
     if (e.state !== 'held' && dir) {
       const k = (opts.source === 'explosion' ? 0.12 : 0.04) / e.def.mass;
@@ -628,9 +589,9 @@ export class Enemies {
     const big = how !== 'normal';
     // Ordinary kills leave a falling body; executions and rips burst apart
     if (e.rigged && !big && e.rigged.actions.death) {
-      if (e.charge) e.charge.visible = false;
       e.rigged.interrupt();
       e.rigged.once('death', 0.1);
+      G.sfx.dying(e.type, e.pos, e.voice);
       e.corpseT = 0;
       this.corpses.push(e);
       G.fx.gibs(c, e.def.gib, 5, 5);
@@ -697,11 +658,9 @@ export class Enemies {
 
   clear() {
     for (const e of [...this.list, ...this.corpses]) this.disposeBody(e);
-    for (const f of this.fireballs) { f.sound.stop(); this.scene.remove(f.mesh); }
-    this.rings.clear();
+    this.attacks.clear();
     this.entrances.clear();
     this.list = [];
     this.corpses = [];
-    this.fireballs = [];
   }
 }

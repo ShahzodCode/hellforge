@@ -6,6 +6,8 @@
 <title>HELLFORGE: Crucible</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Rajdhani:wght@500;700&display=swap" rel="stylesheet">
+<!-- The menu's marine, before all other models -->
+<link rel="preload" as="fetch" crossorigin fetchpriority="high" href="assets/models/player/marine_player.glb">
 <link rel="stylesheet" href="styles/main.css">
 <link rel="stylesheet" href="styles/hud.css">
 <link rel="stylesheet" href="styles/menu.css">
@@ -26,6 +28,7 @@
   <div id="hurtDir"><div class="arrow"></div></div>
 
   <div id="fps" class="hidden"></div>
+  <div id="names"></div>
   <div id="team"></div>
   <div id="top">
     <div id="waveLabel">—</div>
@@ -36,7 +39,7 @@
   <!-- Crosshair: plain ticks (pulse rifle) or the scattergun reticle. While RMB is held only the
        side chevrons (#retSides, reshaped by hud.js) straighten into the sticky-bomb bars; the
        arcs stay. Units: circle radius ~1. -->
-  <div id="crosshair"><i></i><i></i><i></i><i></i><b class="hookBar"></b>
+  <div id="crosshair"><i></i><i></i><i></i><i></i>
     <svg class="reticle" viewBox="-1.2 -1.2 2.4 2.4">
       <circle class="ring" r="1.12"/>
       <path class="arcs" d="M-.62 -.68A.92 .92 0 0 1 .62 -.68M-.62 .68A.92 .92 0 0 0 .62 .68"/>
@@ -98,7 +101,7 @@
   </div>
 </div>
 
-<!-- Title / pause / end screen. main.js sets the mode class: title | pause | end -->
+<!-- Main menu / pause / end screen. main.js sets the mode class: title | pause | end -->
 <div id="overlay" class="title">
   <div class="panel">
     <h1>HELLFORGE<span>CRUCIBLE</span></h1>
@@ -106,23 +109,25 @@
     <p id="overlaySub">Survive the Cinder Crucible.</p>
     <!-- Co-op, see src/ui/coop-ui.js -->
     <form id="coopForm" autocomplete="off" hidden>
-      <label>NAME<input id="coopName" maxlength="14" placeholder="SLAYER" spellcheck="false"></label>
-      <button id="coopMake" class="btn primary" type="button">MAKE A ROOM</button>
+      <label>NAME<input id="coopName" maxlength="14" placeholder="MARINE" spellcheck="false"></label>
+      <button id="coopMake" class="btn primary" type="button">CREATE A LOBBY</button>
       <div class="coopOr">OR JOIN ONE</div>
-      <label>ROOM CODE<input id="coopCode" maxlength="5" placeholder="ABCDE" spellcheck="false"></label>
+      <label>LOBBY CODE<input id="coopCode" maxlength="5" placeholder="ABCDE" spellcheck="false"></label>
       <button class="btn" type="submit">JOIN</button>
       <p id="coopError" role="status"></p>
       <button id="coopBack" class="btn" type="button">BACK</button>
     </form>
     <div id="coopRoom" hidden>
-      <div class="roomHead"><div>ROOM CODE<span id="coopRoomCode"></span></div><button id="coopCopy" type="button">COPY INVITE LINK</button></div>
+      <div class="roomHead"><div>LOBBY CODE<span id="coopRoomCode"></span></div><button id="coopCopy" type="button">COPY INVITE LINK</button></div>
       <ul id="coopPlayers"></ul>
     </div>
     <div class="menuButtons">
-      <button id="startBtn" class="btn primary" type="button">CLICK TO FIGHT</button>
+      <button id="startBtn" class="btn primary" type="button">ARENA</button>
       <button id="coopBtn" class="btn" type="button">PLAY WITH FRIENDS</button>
+      <button id="customBtn" class="btn" type="button">CUSTOMIZE</button>
       <button id="settingsBtn" class="btn" type="button">SETTINGS</button>
       <button id="restartBtn" class="btn" type="button">RESTART</button>
+      <button id="menuBtn" class="btn" type="button">MAIN MENU</button>
     </div>
     <p class="loop">Executions drop <em class="h">health</em> · Ripper kills drop <em class="o">ammo</em> · Hitting burning enemies drops <em class="a">armor</em></p>
     <a class="credits" href="credits.html" target="_blank" rel="noopener">MODEL CREDITS</a>
@@ -130,7 +135,9 @@
 </div>
 
 <!-- Settings drawer, filled in by src/ui/settings-panel.js -->
-<aside id="settings" aria-hidden="true"></aside>
+<aside id="settings" class="drawer" aria-hidden="true"></aside>
+<!-- Customise drawer, filled in by src/ui/customize.js -->
+<aside id="customize" class="drawer"></aside>
 
 <script type="module" src="src/main.js"></script>
 </body>

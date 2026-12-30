@@ -235,16 +235,14 @@ export class HUD {
     const sg = w.current === 'scattergun';
     const m = sg ? (w.mod || 0) : 0;
     const state = w.stickyCD > 0 ? ' cooling' : m > 0.5 ? ' ready' : '';
-    const hook = w.current !== 'harrow' ? '' : w.hookCD > 0 ? 'winding' : w.hook || w.hookTarget ? 'hook' : '';
-    this.set('xc', e.crosshair, 'class', sg ? 'sg' + state : hook);
-    if (hook === 'winding') this.set('xh', e.crosshair, '--hk', (1 - w.hookCD / DEFS.harrow.hook.cooldown).toFixed(2));
+    this.set('xc', e.crosshair, 'class', sg ? 'sg' + state : '');
     if (sg) {
       this.set('xs', e.crosshair, '--s', (1 + w.recoil * 0.35 * (1 - m)).toFixed(3));
       this.set('xm', e.crosshair, '--m', m.toFixed(3));
       this.set('xcd', e.crosshair, '--cd', (1 - w.stickyCD / STICKY_CD).toFixed(3));
       this.set('xd', e.retSides, 'd', sidesPath(Math.round(m * 40) / 40));
     } else {
-      const gap = (w.current === 'harrow' ? 12 : 5) + (1 - w.zoom) * 2; // wide pellets, wide ticks
+      const gap = 5 + (1 - w.zoom) * 2;
       this.set('xg', e.crosshair, '--g', `${(gap * (1 - w.zoom * 0.6) + w.recoil * 8).toFixed(1)}px`);
     }
   }

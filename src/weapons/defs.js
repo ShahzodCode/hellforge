@@ -23,8 +23,7 @@
 //   lamp    [x, y, z] of the accent light, as fractions of the bounds
 // Weapons without `model` are built in code, in forge.js.
 //
-// Optional rules: `cost` ammo per shot (1), `fade` metres over which damage drops after `falloff` (30),
-// `pump` the left hand works the forend after a shot, `zoom` RMB aims, `hint` what RMB does, shown the
+// Optional rules: `pump` the left hand works the forend after a shot, `zoom` RMB aims, `hint` what RMB does, shown the
 // first time the weapon is drawn in a run.
 // `clips` is the prefix of the hand animations in assets/models/player/ (see player/character.js).
 export const DEFS = {
@@ -64,15 +63,6 @@ export const DEFS = {
       lamp: [0.1, 0.66, 0.62],
     },
   },
-  // Twin barrels: huge up close, weak past a few steps, and a harpoon that drags you to the target
-  harrow: {
-    name: 'HARROW', clips: 'shotgun', pump: true, hint: 'HARPOON',
-    ammo: 'shells', cost: 2, interval: 1.45, pellets: 20, dmg: 8.5, spread: 0.095, range: 60, falloff: 8, fade: 24,
-    hook: { range: 26, min: 4, cone: 0.9965, fly: 0.09, speed: 27, time: 1.4, stop: 1.9, cooldown: 6 },
-    view: { pos: [0.13, -0.2, -0.54], rot: [0.075, 0.03, -0.1], wide: 0.04 },
-    feel: { back: 4.6, pitch: 6.4, roll: 2, stiffness: 150, damping: 15 },
-    flash: { color: 0xffb648, size: 0.56 },
-  },
   // Slow shells that burst: for groups. Close blasts hurt and throw the player too
   siege: {
     name: 'SIEGE LAUNCHER', clips: 'shotgun', hint: 'BURST SHELLS EARLY',
@@ -81,16 +71,8 @@ export const DEFS = {
     feel: { back: 3.6, pitch: 5, roll: 1, stiffness: 150, damping: 17 },
     flash: { color: 0xff7a30, size: 0.5 },
   },
-  // One slow, exact shot that goes through everything in line; drinks the pulse rifle's cells
-  lance: {
-    name: 'RAIL LANCE', clips: 'plasma', zoom: true, hint: 'AIM (HOLD)',
-    ammo: 'cells', cost: 20, interval: 1.3, dmg: 130, pierce: 0.85, range: 120, falloff: 120,
-    view: { pos: [0.15, -0.21, -0.66], rot: [0.075, 0.03, -0.1], wide: 0.04, aim: { pos: [0.075, -0.2, -0.5], rot: [0.02, 0.01, -0.03] } },
-    feel: { back: 3.2, pitch: 4.4, roll: 0.8, stiffness: 170, damping: 18 },
-    flash: { color: 0x9df0ff, size: 0.5 },
-  },
 };
-export const ORDER = ['scattergun', 'pulse', 'harrow', 'siege', 'lance']; // keys 1 to 5
+export const ORDER = ['scattergun', 'pulse', 'siege']; // keys 1, 2, 3 ...
 export const STICKY_CD = 4.5;
 // A gun keeps recovering while it is put away. The next one may fire after this many seconds at most, so
 // switching is worth it but never adds up to several guns firing at full rate.

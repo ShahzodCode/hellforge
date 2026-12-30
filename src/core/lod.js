@@ -26,10 +26,11 @@ function cluster(geo, cell, uvCell) {
   return out;
 }
 
-// `cell` is the size of the merged detail in the file's units
-export function addLods(geo, cell) {
+// `cell` is the size of the merged detail in the file's units. `uvCell` is the same on the texture: small for
+// textures made of many little patches, where merging points of two patches would smear their colours
+export function addLods(geo, cell, uvCell = 0.12) {
   if (geo.userData.lod || !geo.index) return;
-  const full = Array.from(geo.index.array), low = cluster(geo, cell, 0.12), shadow = cluster(geo, cell * 1.6, 0);
+  const full = Array.from(geo.index.array), low = cluster(geo, cell, uvCell), shadow = cluster(geo, cell * 1.6, 0);
   geo.setIndex([...[full, low, shadow].flatMap((l) => l)]);
   geo.userData.lod = {
     full: [0, full.length], low: [full.length, low.length], shadow: [full.length + low.length, shadow.length], none: [0, 0],
@@ -38,13 +39,14 @@ export function addLods(geo, cell) {
 }
 
 // Same for a whole model; `share` is the merged detail as a fraction of the model's size, because
-// files differ in units
-export function addModelLods(root, share) {
+// files differ in units. Meshes for which `keep` is true stay as they are
+export function addModelLods(root, share, uvCell, keep) {
   const box = new THREE.Box3(), meshes = [];
   root.traverse((o) => { if (o.isMesh && !meshes.includes(o)) meshes.push(o); });
   for (const m of meshes) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox); }
   const size = box.getSize(new THREE.Vector3()), cell = Math.max(size.x, size.y, size.z) * share;
-  for (const m of meshes) addLods(m.geometry, cell);
+  for (const m of meshes) if (!keep?.(m)) addLods(m.geometry, cell, uvCell);
+  return cell;
 }
 
 const use = (o, name) => { const l = o.geometry.userData.lod[name]; o.geometry.setDrawRange(l[0], l[1]); };
@@ -67,7 +69,7 @@ export function simpleBeyond(mesh, distance) {
 
 // Casts a shadow but is never seen itself
 export function shadowOnly(mesh) {
-  if (!mesh.geometry.userData.lod) return;
+  if (!mesh.geometry.userData.lod) return; // its material must then draw nothing
   mesh.onBeforeRender = () => use(mesh, 'none');
   mesh.onAfterRender = () => use(mesh, 'full');
 }

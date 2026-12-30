@@ -169,11 +169,6 @@
 #arsenal .slot.on { height: 34px; background: color-mix(in srgb, var(--c) 55%, rgba(0,0,0,.3)); color: #fff; }
 #arsenal .slot.none { opacity: .4; filter: saturate(.3); }
 
-/* Harrow: ticks light up over an enemy the harpoon can reach; the bar refills while it is wound back */
-#crosshair .hookBar { display: none; position: absolute; left: -20px; top: 22px; width: 40px; height: 3px; background: rgba(0,0,0,.55); }
-#crosshair .hookBar::after { content: ''; position: absolute; inset: 0; width: calc(var(--hk, 1) * 100%); background: var(--shells); }
-#crosshair.winding .hookBar { display: block; }
-#crosshair.hook i { background: #ffc65a; box-shadow: 0 0 6px #ff9a1e, 0 0 2px #000; }
 
 /* ?player only */
 #previewHelp { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); font: 600 15px var(--num-font); letter-spacing: 2px; color: var(--ink); text-shadow: 0 1px 3px #000; }

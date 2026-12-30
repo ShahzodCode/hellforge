@@ -13,6 +13,9 @@ const NEAR = 9;        // metres within which a placed sound plays at full volum
 
 const _f = new THREE.Vector3(), _u = new THREE.Vector3();
 
+// Resonances of a throat for a few vowels, in Hz
+const OO = [330, 820, 2200], UH = [480, 1050, 2350], AH = [760, 1250, 2600], EH = [560, 1750, 2650];
+
 export class Sfx {
   constructor() {
     this.ctx = null;
@@ -120,14 +123,14 @@ export class Sfx {
     g.setTargetAtTime(1, t + dur, 0.15);
   }
 
-  // Continuous sound of a flying fireball. Returns { move(pos), stop() }.
-  fireball(pos) {
+  // Continuous sound of something burning in flight. Returns { move(pos), stop() }.
+  fireball(pos, pitch = 1) {
     if (!this.ctx) return { move() {}, stop() {} };
     const c = this.ctx, t = c.currentTime, n = this.panner(pos, 1.3), g = c.createGain();
     const src = c.createBufferSource(), f = c.createBiquadFilter(), hum = c.createOscillator(), hg = c.createGain();
     src.buffer = this.noiseBuf; src.loop = true;
-    f.type = 'bandpass'; f.frequency.value = 620; f.Q.value = 1.1;
-    hum.type = 'sawtooth'; hum.frequency.value = 92; hg.gain.value = 0.22;
+    f.type = 'bandpass'; f.frequency.value = 620 * pitch; f.Q.value = 1.1;
+    hum.type = 'sawtooth'; hum.frequency.value = 92 * pitch; hg.gain.value = 0.22;
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(0.55, t + 0.12);
     src.connect(f); f.connect(g); hum.connect(hg); hg.connect(g); g.connect(n);
@@ -190,6 +193,43 @@ export class Sfx {
     osc.stop(t + dur + 0.05);
   }
 
+  // A throat: a buzz and breath through three resonances that slide from one vowel to another. `rough` makes it rattle
+  voice(dur, { f, fEnd = f, from, to = from, breath = 0.4, rough = 0, gain = 1, attack = 0.03, delay = 0 }) {
+    if (!this.ctx) return;
+    const c = this.ctx, t = c.currentTime + delay, end = t + dur + 0.05, mix = c.createGain(), out = c.createGain();
+    const osc = c.createOscillator(), air = c.createBufferSource(), airGain = c.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(f, t);
+    osc.frequency.exponentialRampToValueAtTime(f * 1.12, t + dur * 0.2);
+    osc.frequency.exponentialRampToValueAtTime(fEnd, t + dur);
+    air.buffer = this.noiseBuf;
+    air.loop = true;
+    airGain.gain.value = breath;
+    osc.connect(mix); air.connect(airGain); airGain.connect(mix);
+    if (rough) {
+      const lfo = c.createOscillator(), depth = c.createGain();
+      lfo.type = 'triangle';
+      lfo.frequency.setValueAtTime(rough * 1.2, t);
+      lfo.frequency.linearRampToValueAtTime(rough * 0.8, t + dur);
+      mix.gain.value = 0.6; depth.gain.value = 0.5;
+      lfo.connect(depth); depth.connect(mix.gain);
+      lfo.start(t); lfo.stop(end);
+    }
+    from.forEach((hz, i) => {
+      const b = c.createBiquadFilter(), g = c.createGain();
+      b.type = 'bandpass';
+      b.Q.value = 5 + i * 2;
+      b.frequency.setValueAtTime(hz, t);
+      b.frequency.exponentialRampToValueAtTime(to[i], t + dur);
+      g.gain.value = [1, 0.6, 0.3][i];
+      mix.connect(b); b.connect(g); g.connect(out);
+    });
+    this.env(out.gain, t, attack, dur, gain);
+    out.connect(this.out);
+    osc.start(t); osc.stop(end);
+    air.start(t, Math.random() * 0.5); air.stop(end);
+  }
+
   shotgun() {
     this.noise(0.45, { freq: 3500, freqEnd: 180, gain: 1 });
     this.tone(110, 0.3, { freqEnd: 35, gain: 0.9 });
@@ -197,32 +237,10 @@ export class Sfx {
     this.noise(0.08, { type: 'bandpass', freq: 1800, gain: 0.25, delay: 0.32 }); // pump
     this.noise(0.06, { type: 'bandpass', freq: 2400, gain: 0.25, delay: 0.45 });
   }
-  // Harrow: both barrels, a beat apart, then the action
-  harrow() {
-    for (const delay of [0, 0.022]) this.noise(0.55, { freq: 2600, freqEnd: 110, gain: 0.85, delay });
-    this.tone(84, 0.42, { freqEnd: 26, gain: 1 });
-    this.tone(150, 0.1, { type: 'square', freqEnd: 50, gain: 0.16 });
-    this.noise(0.09, { type: 'bandpass', freq: 1300, gain: 0.28, delay: 0.32 });
-    this.noise(0.07, { type: 'bandpass', freq: 1900, gain: 0.28, delay: 0.47 });
-  }
-  harpoon() {
-    this.noise(0.16, { type: 'bandpass', freq: 3200, freqEnd: 900, q: 1.5, gain: 0.45 });
-    this.tone(700, 0.14, { type: 'triangle', freqEnd: 210, gain: 0.16 });
-  }
-  hooked(pos) {
-    this.at(pos, () => this.noise(0.12, { freq: 1500, freqEnd: 240, gain: 0.7 }), 0.4);
-    this.noise(0.5, { type: 'bandpass', freq: 700, freqEnd: 2300, q: 5, gain: 0.45, attack: 0.05 }); // winch
-  }
   siege() {
     this.noise(0.3, { freq: 1300, freqEnd: 140, gain: 0.8 });
     this.tone(120, 0.24, { freqEnd: 44, gain: 0.75 });
     for (const delay of [0.28, 0.5]) this.noise(0.05, { type: 'bandpass', freq: delay > 0.4 ? 1500 : 2100, q: 2, gain: 0.25, delay }); // drum turns and locks
-  }
-  lance() {
-    this.noise(0.4, { type: 'highpass', freq: 5200, freqEnd: 900, gain: 0.5 });
-    this.tone(2300, 0.42, { type: 'sawtooth', freqEnd: 95, gain: 0.17 });
-    this.tone(74, 0.36, { freqEnd: 30, gain: 0.75 });
-    this.tone(240, 0.85, { type: 'sine', freqEnd: 860, gain: 0.05, attack: 0.5, delay: 0.42 }); // recharging
   }
   rifle() {
     this.noise(0.09, { type: 'bandpass', freq: 4200, freqEnd: 900, q: 1.4, gain: 0.35 });
@@ -301,12 +319,21 @@ export class Sfx {
   }
 
   // ---- Enemies. Low rumbles carry a noise layer too, because bass alone is hard to locate.
-  spit(pos) {
+  spit(pos, pitch = 1) {
     if (this.throttle('spit', 60)) return;
     this.at(pos, () => {
-      this.tone(310, 0.32, { type: 'sawtooth', freqEnd: 110, gain: 0.32 });
+      this.tone(310 * pitch, 0.32, { type: 'sawtooth', freqEnd: 110 * pitch, gain: 0.32 });
       this.noise(0.3, { type: 'bandpass', freq: 800, gain: 0.75 });
     }, 0.5);
+  }
+  // A shot bursting on a wall or a player
+  splash(pos, pitch = 1) {
+    if (this.throttle('splash', 50)) return;
+    this.at(pos, () => {
+      this.noise(0.4, { freq: 2200 * pitch, freqEnd: 140, gain: 0.7 });
+      this.tone(130 * pitch, 0.22, { type: 'triangle', freqEnd: 45, gain: 0.45 });
+      this.noise(0.5, { type: 'highpass', freq: 3000, gain: 0.09, attack: 0.08, delay: 0.06 }); // sizzle
+    }, 0.8, 0);
   }
   // Spitter winding up a fireball: rises until the throw, 0.6 s later
   charge(pos) {
@@ -316,30 +343,66 @@ export class Sfx {
       this.tone(120, 0.6, { type: 'sawtooth', freqEnd: 420, gain: 0.2, attack: 0.4 });
     }, 0.45);
   }
-  // Husk about to swing, 0.38 s before the hit
-  shriek(pos) {
+  // Husk about to swing, 0.38 s before the hit: a hoarse yell that rises until it lands
+  shriek(pos, k = 1) {
     if (this.throttle('shriek', 80)) return;
     this.duck(0.38);
-    this.at(pos, () => {
-      this.tone(420, 0.34, { type: 'sawtooth', freqEnd: 760, gain: 0.24, attack: 0.05 });
-      this.noise(0.32, { type: 'bandpass', freq: 1500, freqEnd: 2600, q: 3, gain: 0.8, attack: 0.04 });
-    });
+    this.at(pos, () => this.voice(0.46, { f: 150 * k, fEnd: 265 * k, from: UH, to: AH, breath: 0.7, rough: 47, gain: 1.1, attack: 0.05 }));
   }
-  // Occasional idle voices, so nothing sneaks up in silence
-  growl(type, pos) {
+  // Occasional idle voices, so nothing sneaks up in silence. `k` is how high this one's voice is
+  growl(type, pos, k = 1) {
     if (this.throttle('growl', 260)) return;
-    const k = 0.9 + Math.random() * 0.25;
+    const l = 0.8 + Math.random() * 0.5, wide = Math.random() < 0.5;
     this.at(pos, () => {
       if (type === 'husk') {
-        this.tone(118 * k, 0.5, { type: 'sawtooth', freqEnd: 74 * k, gain: 0.14, attack: 0.08 });
-        this.noise(0.5, { type: 'bandpass', freq: 900 * k, freqEnd: 420, q: 4, gain: 0.5, attack: 0.08 });
+        this.voice(0.95 * l, { f: 88 * k, fEnd: 66 * k, from: wide ? OO : UH, to: wide ? UH : EH, breath: 0.45, rough: 23, gain: 0.8, attack: 0.25 });
+        if (Math.random() < 0.4) this.chain(0.15);
       } else if (type === 'spitter') {
-        this.tone(84 * k, 0.7, { type: 'square', freqEnd: 60 * k, gain: 0.09, attack: 0.12 });
-        this.noise(0.75, { type: 'bandpass', freq: 2300 * k, freqEnd: 1200, q: 3, gain: 0.4, attack: 0.2 });
+        // Clicks deep in the throat, then a hiss
+        for (let i = 0; i < 6; i++) this.voice(0.055, { f: (170 - i * 9) * k, from: EH, breath: 0.8, gain: 0.7, attack: 0.004, delay: i * (0.05 + i * 0.006) });
+        this.noise(0.5 * l, { type: 'bandpass', freq: 3400 * k, freqEnd: 1900, q: 2.5, gain: 0.35, attack: 0.15, delay: 0.34 });
       } else {
         this.tone(52 * k, 0.9, { type: 'sawtooth', freqEnd: 38 * k, gain: 0.28, attack: 0.15 });
         this.noise(0.9, { type: 'bandpass', freq: 340 * k, freqEnd: 180, q: 1.5, gain: 0.55, attack: 0.15 });
       }
+    });
+  }
+  pain(type, pos, k = 1) {
+    if (this.throttle('pain', 110)) return;
+    this.at(pos, () => {
+      if (type === 'husk') this.voice(0.24, { f: 190 * k, fEnd: 105 * k, from: AH, to: UH, breath: 0.6, rough: 38, gain: 1.5, attack: 0.012 });
+      else this.voice(0.2, { f: 390 * k, fEnd: 210 * k, from: EH, to: AH, breath: 0.9, rough: 61, gain: 1.3, attack: 0.008 });
+    });
+  }
+  // The last sound it makes. The body falls to the ground about half a second later
+  dying(type, pos, k = 1) {
+    if (this.throttle('dying', 90)) return;
+    this.at(pos, () => {
+      if (type === 'husk') {
+        this.voice(0.85, { f: 170 * k, fEnd: 58 * k, from: AH, to: OO, breath: 0.7, rough: 27, gain: 1.4, attack: 0.02 });
+        this.chain(0.55);
+      } else {
+        this.voice(0.6, { f: 470 * k, fEnd: 120 * k, from: EH, to: UH, breath: 1, rough: 70, gain: 0.95, attack: 0.015 });
+        this.noise(0.9, { type: 'bandpass', freq: 2600, freqEnd: 500, q: 1.2, gain: 0.3, attack: 0.2, delay: 0.3 }); // the fire in it going out
+      }
+      this.noise(0.18, { freq: 420, freqEnd: 70, gain: 0.7, delay: 0.55 });
+    }, 0.9, 0.6);
+  }
+  chain(delay = 0) {
+    for (let i = 0; i < 4; i++) this.tone(2300 + Math.random() * 2600, 0.07, { type: 'triangle', gain: 0.035, delay: delay + i * 0.045 + Math.random() * 0.03 });
+  }
+  // Feet of the nearest few; one sound at a time is enough for a crowd
+  step(type, pos) {
+    if (!this.ctx || G.player.pos.distanceToSquared(pos) > 200 || this.throttle('step', 105)) return;
+    this.at(pos, () => {
+      if (type === 'husk') this.noise(0.15, { type: 'bandpass', freq: 520 + Math.random() * 260, freqEnd: 240, gain: 0.3, attack: 0.03 }); // drags its feet
+      else { this.noise(0.05, { type: 'bandpass', freq: 1500 + Math.random() * 500, q: 1.5, gain: 0.22 }); this.tone(105, 0.06, { freqEnd: 60, gain: 0.16 }); } // claws, then weight
+    }, 1.6, 0);
+  }
+  hop(pos) {
+    this.at(pos, () => {
+      this.noise(0.26, { type: 'bandpass', freq: 500, freqEnd: 1700, q: 1.2, gain: 0.45, attack: 0.09 });
+      this.noise(0.1, { freq: 800, freqEnd: 120, gain: 0.5, delay: 0.32 }); // lands
     });
   }
   claw(pos) { if (!this.throttle('claw', 60)) this.at(pos, () => this.noise(0.14, { type: 'highpass', freq: 1500, gain: 0.4 })); }

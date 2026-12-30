@@ -4,3 +4,7 @@ Thumbs.db
 *.log
 .claude/settings.local.json
 .wrangler/
+# What build_marine.py writes there; only the moves are a source
+scripts/blender/marine/*
+!scripts/blender/marine/moves.blend
+__pycache__/

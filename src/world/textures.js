@@ -208,25 +208,28 @@ void main() {
   gl_FragColor = vec4(fbm(vUv, vec2(4.0), 6), smoothstep(0.0, 0.32, e), fbm(vUv + 0.3, vec2(24.0), 4), 1.0);
 }`;
 
-// Late-afternoon sky as an equirectangular image in SphereGeometry's UV layout
+// Burning sky, bright at the horizon and blood red overhead, as an equirectangular image in SphereGeometry's UV layout
 const SKY = /* glsl */`
 uniform vec3 uSun;
 void main() {
   float ph = vUv.x * 6.2831853, th = (1.0 - vUv.y) * 3.14159265;
   vec3 d = vec3(-cos(ph) * sin(th), cos(th), sin(ph) * sin(th));
   float up = max(d.y, 0.0), s = max(dot(d, uSun), 0.0);
-  vec3 c = mix(vec3(0.80, 0.56, 0.38), vec3(0.34, 0.42, 0.55), smoothstep(0.0, 0.32, up));
-  c = mix(c, vec3(0.07, 0.17, 0.40), smoothstep(0.2, 0.95, up));
-  c += vec3(1.0, 0.60, 0.28) * (0.30 * pow(s, 6.0) + 0.55 * pow(s, 60.0));
+  vec3 c = mix(vec3(1.00, 0.25, 0.045), vec3(0.72, 0.055, 0.022), smoothstep(0.0, 0.36, up));
+  c = mix(c, vec3(0.46, 0.018, 0.016), smoothstep(0.2, 0.95, up));
+  c += vec3(1.0, 0.34, 0.08) * (0.30 * pow(s, 6.0) + 0.55 * pow(s, 60.0));
   // Smoke banks drifting on a plane overhead
   vec2 q = d.xz / (up + 0.22);
   vec2 w = q + (vec2(fbm(q * 0.05 + 0.3, vec2(64.0), 4), fbm(q * 0.05 + 0.8, vec2(64.0), 4)) - 0.5) * 1.3;
   float n = fbm(w * 0.02 + 0.5, vec2(64.0), 7);
   float lit = fbm((w + uSun.xz * 0.35) * 0.02 + 0.5, vec2(64.0), 7);
-  float cover = smoothstep(0.47, 0.70, n) * smoothstep(0.015, 0.16, up);
-  vec3 cloud = mix(vec3(0.24, 0.19, 0.20), vec3(1.0, 0.78, 0.58), clamp(0.45 + (n - lit) * 4.0 + 0.4 * pow(s, 4.0), 0.0, 1.0));
+  float cover = smoothstep(0.43, 0.62, n) * smoothstep(0.015, 0.16, up);
+  vec3 cloud = mix(vec3(0.13, 0.022, 0.018), vec3(0.82, 0.15, 0.05), clamp(0.36 + (n - lit) * 4.0 + 0.4 * pow(s, 4.0), 0.0, 1.0));
+  // Fire glowing through cracks in the smoke
+  float vein = 1.0 - abs(2.0 * fbm(w * 0.045 + 0.2, vec2(64.0), 6) - 1.0);
+  cloud += vec3(1.0, 0.30, 0.04) * (0.25 * smoothstep(0.80, 1.0, vein) + 0.75 * smoothstep(0.94, 1.0, vein));
   c = mix(c, cloud, cover * 0.85);
-  c += vec3(3.0, 2.4, 1.6) * smoothstep(0.9992, 0.9997, s) * (1.0 - cover);
+  c += vec3(3.0, 2.0, 1.0) * smoothstep(0.9992, 0.9997, s) * (1.0 - cover);
   gl_FragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }`;
 

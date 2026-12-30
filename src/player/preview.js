@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { G, clamp } from '../core/state.js';
 import { rayWorld } from '../world/collision.js';
 import { Avatar, loadAvatars, snapshotOf } from './avatar.js';
+import { myLook } from './look.js';
 
 const GRAVITY = 28, HANG = 2.02;
 const VIEWS = ['eyes', 'behind', 'front', 'side'];
@@ -88,10 +89,10 @@ export class Preview {
     this.bots = [];
     this.me = null;
     loadAvatars().then(() => {
-      for (const [name, color, make] of [['RUNNER', 0xd2452a, runner], ['GUNNER', 0x3f86d8, gunner], ['CLIMBER', 0xe0a92c, climber]]) {
-        this.bots.push({ avatar: new Avatar(scene, { name, color }), step: make() });
+      for (const [color, make] of [[0xd2452a, runner], [0x3f86d8, gunner], [0xe0a92c, climber]]) {
+        this.bots.push({ avatar: new Avatar(scene, { color }), step: make() });
       }
-      this.me = new Avatar(scene, {});
+      this.me = new Avatar(scene, { look: myLook() });
     }).catch((err) => console.warn('[preview] player model failed to load', err));
     addEventListener('keydown', (e) => { if (e.code === 'KeyV' && !e.repeat && G.state === 'playing') this.view = (this.view + 1) % VIEWS.length; });
     const help = document.createElement('div');

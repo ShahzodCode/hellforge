@@ -1,9 +1,11 @@
 // Skinned glTF enemies: loading, per-instance materials, and clip blending.
 //
 // Files live in assets/models/enemies/<type>.glb: metres, feet at y=0, facing +Z, with a `head`
-// bone and (spitter) a `hand_r` bone. Clips: idle, run, attack, hit, stagger, death, plus
-// optional strafe (toward the character's left) and melee. Attack clips are timed so the
-// hit/release lands exactly when the AI's wind-up timer ends (see enemies.js).
+// bone and (spitter) a `hand_r` bone. Clips: idle, run, attack, hit, stagger, death, plus optional
+// strafe (toward the character's left), back, gallop (made for 1.5 times the speed), melee, hop_l and hop_r.
+// Clips named run2, run3, death2 ... are variations: every body keeps one way of walking, and picks anew
+// for everything else. Attack clips are timed so the hit/release lands exactly when the AI's wind-up timer
+// ends (see enemies.js). The husk and the spitter are built by scripts/blender/build_<type>.py.
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { loadGLTF } from '../core/assets.js';
@@ -12,10 +14,12 @@ import { level } from '../core/quality.js';
 import { burnIn, newBurn } from '../fx/entrance.js';
 import { addModelLods, simpleShadow, simpleBeyond } from '../core/lod.js';
 
-const ONCE = new Set(['attack', 'melee', 'hit', 'death']);
+const LOOPS = new Set(['idle', 'run', 'strafe', 'back', 'gallop', 'stagger']);
+const STEPS = new Set(['run', 'strafe', 'back', 'gallop']); // feet touch the ground twice in each
 const HEAD_RISE = 0.1; // metres from the head joint to the middle of the skull
 const DETAIL = 0.012; // of the body's height (2 cm); smaller detail is merged in shadows and at a distance
 const BODY = new THREE.Sphere(new THREE.Vector3(0, 1.1, 0), 2.6); // room for every pose
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const templates = {};
 const spares = [];
 
@@ -101,11 +105,16 @@ class Rig {
 
     this.mixer = new THREE.AnimationMixer(this.model);
     this.actions = {};
+    this.kinds = {}; // the variations of each clip
+    this.half = 0;
     for (const clip of gltf.animations) {
       const a = this.mixer.clipAction(clip);
-      if (ONCE.has(clip.name)) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
+      const kind = clip.name.replace(/\d+$/, '');
+      if (!LOOPS.has(kind)) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
       this.actions[clip.name] = a;
+      (this.kinds[kind] ||= []).push(a);
     }
+    if (this.kinds.run) this.actions.run = pick(this.kinds.run); // its own way of walking
     this.current = null;
     this.base = null;
     this.baseT = 0;
@@ -132,7 +141,7 @@ class Rig {
 
   // One-shot clip; returns its duration (0 if the file lacks it).
   once(name, fade = 0.08) {
-    const a = this.actions[name];
+    const a = this.kinds[name] && pick(this.kinds[name]);
     if (!a) return 0;
     if (a === this.current) a.reset().play(); else this.fadeTo(a, fade);
     this.locked = a.getClip().duration - 0.12; // start blending out just before the end
@@ -148,8 +157,20 @@ class Rig {
     const speed = Math.hypot(fwd, left);
     if (speed < 0.5) { this.loop('idle'); return; }
     const rate = Math.min(1.3, Math.max(0.45, speed / topSpeed));
-    if (this.actions.strafe && Math.abs(left) > Math.abs(fwd)) this.loop('strafe', left > 0 ? rate : -rate);
+    this.fast = this.actions.gallop && speed > topSpeed * (this.fast ? 1.1 : 1.3);
+    if (this.fast) this.loop('gallop', Math.min(1.3, speed / topSpeed / 1.5));
+    else if (this.actions.strafe && Math.abs(left) > Math.abs(fwd)) this.loop('strafe', left > 0 ? rate : -rate);
+    else if (fwd < 0 && this.actions.back) this.loop('back', rate);
     else this.loop('run', fwd >= 0 ? rate : -rate);
+  }
+
+  // True on the frames in which a foot comes down
+  stepped() {
+    const a = this.current;
+    if (!a || !STEPS.has(a.getClip().name.replace(/\d+$/, ''))) return false;
+    const half = Math.floor(a.time / a.getClip().duration * 2), down = half !== this.half;
+    this.half = half;
+    return down;
   }
 
   update(dt) {

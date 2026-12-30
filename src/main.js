@@ -11,7 +11,7 @@ import { FX } from './fx/effects.js';
 import { Sfx } from './core/audio.js';
 import { HUD } from './ui/hud.js';
 import { Abilities } from './player/abilities.js';
-import { Body, followPlayer, poseOnTitle } from './player/character.js';
+import { Figure } from './player/figure.js';
 import { ClimbHands } from './player/climb.js';
 import { Preview } from './player/preview.js';
 import { Director } from './encounter/director.js';
@@ -20,8 +20,8 @@ import { level, skipDarkLights } from './core/quality.js';
 import { initTextureMemory, setAnisotropy } from './core/textures-memory.js';
 import { SettingsPanel } from './ui/settings-panel.js';
 import { CoopUI } from './ui/coop-ui.js';
+import { Customize } from './ui/customize.js';
 import { Coop } from './net/coop.js';
-import { loadAvatars } from './player/avatar.js';
 
 const DEBUG = new URLSearchParams(location.search).has('debug');
 const PREVIEW = new URLSearchParams(location.search).has('player'); // look at the player model, see preview.js
@@ -71,7 +71,7 @@ G.player = new Player();
 G.enemies = new Enemies(scene);
 G.pickups = new Pickups(scene);
 G.weapons = new Weapons(vmScene);
-G.body = new Body(scene);
+G.figure = new Figure(scene);
 G.abilities = new Abilities();
 G.climbHands = new ClimbHands(scene);
 G.hud = new HUD();
@@ -86,9 +86,14 @@ const overlaySub = document.getElementById('overlaySub');
 const startBtn = document.getElementById('startBtn');
 const restartBtn = document.getElementById('restartBtn');
 const coopBtn = document.getElementById('coopBtn');
+const customBtn = document.getElementById('customBtn');
+const menuBtn = document.getElementById('menuBtn');
 const settingsPanel = new SettingsPanel(document.getElementById('settings'));
 
+const customize = new Customize(document.getElementById('customize'), () => { overlay.classList.remove('customizing'); G.figure.face(); customBtn.focus(); });
+
 function showOverlay(mode, sub, btn) {
+  if (mode !== 'title') customize.close();
   overlay.className = mode;
   overlaySub.textContent = sub;
   startBtn.textContent = btn;
@@ -97,13 +102,16 @@ function showOverlay(mode, sub, btn) {
 
 // What the menu offers besides: rooms, and in one of them only the host can start
 function dressMenu() {
-  const net = G.net, paused = overlay.classList.contains('pause'), waiting = !!net && !net.running;
+  const net = G.net, paused = overlay.classList.contains('pause'), title = overlay.classList.contains('title'), waiting = !!net && !net.running;
   coopUI.draw();
   overlay.classList.toggle('room', !!net);
   overlay.classList.toggle('joining', coopUI.open && !net && !paused);
-  coopBtn.hidden = !!net || paused;
+  coopBtn.hidden = !!net || !title;
+  customBtn.hidden = !title || !!net; // a lobby wears the standard suit
   restartBtn.hidden = !net && !paused;
-  restartBtn.textContent = net ? 'LEAVE ROOM' : 'RESTART';
+  restartBtn.textContent = net ? 'LEAVE LOBBY' : 'RESTART';
+  menuBtn.hidden = !!net || title;
+  G.figure.dress();
   startBtn.disabled = waiting && net.guest;
   if (waiting) startBtn.textContent = net.host ? (G.state === 'menu' ? 'START THE FIGHT' : 'FIGHT AGAIN') : 'WAITING FOR THE HOST';
 }
@@ -116,6 +124,7 @@ function lock() {
 
 function onLocked() {
   if (settingsPanel.isOpen()) settingsPanel.close();
+  customize.close();
   overlay.classList.add('hidden');
   document.getElementById('hud').classList.remove('hidden');
   if (G.state === 'menu' || G.state === 'ready') { G.state = 'playing'; if (!preview && !G.net?.guest) G.director.start(); }
@@ -162,6 +171,35 @@ document.getElementById('settingsBtn').addEventListener('click', () => {
   overlay.classList.add('withSettings');
 });
 settingsPanel.onClose = () => overlay.classList.remove('withSettings');
+customBtn.addEventListener('click', () => { customize.open(); overlay.classList.add('customizing'); });
+settings.on((path) => { if (path === 'look.*') G.figure.dress(); });
+// Dragging beside the menu turns the figure
+overlay.addEventListener('pointerdown', (e) => {
+  if (G.state !== 'menu' || e.target !== overlay || e.button) return;
+  overlay.setPointerCapture(e.pointerId);
+  const move = (m) => G.figure.turn(m.movementX * 0.01);
+  overlay.addEventListener('pointermove', move);
+  overlay.addEventListener('lostpointercapture', () => overlay.removeEventListener('pointermove', move), { once: true });
+});
+menuBtn.addEventListener('click', () => toMenu());
+
+const TITLE = ['title', 'Survive the Cinder Crucible.', 'ARENA'];
+function toMenu() {
+  resetRun();
+  G.state = 'menu';
+  document.exitPointerLock();
+  document.getElementById('hud').classList.add('hidden');
+  G.climbHands.hands.visible = false;
+  showOverlay(...TITLE);
+}
+
+// Where the marine stands on the menu, -1 (left edge) to 1 (right edge): in the middle of what is left free
+function figureSide() {
+  const w = innerWidth, drawer = w > 820 ? Math.max(380, Math.min(580, w * 0.46)) : 0; // --drawer-w in main.css
+  if (customize.isOpen()) return drawer / w;
+  if (settingsPanel.isOpen()) return (drawer + w - 420) / w - 1;
+  return w > 820 ? -0.2 : 0;
+}
 
 function pause() {
   G.state = 'paused';
@@ -226,7 +264,6 @@ const coopUI = new CoopUI({
     dressMenu();
   },
 });
-setTimeout(() => { if (coopUI.open) loadAvatars().catch(() => {}); }, 1500); // came with an invitation
 dressMenu();
 
 function leaveRoom(reason) {
@@ -234,12 +271,9 @@ function leaveRoom(reason) {
   G.net.leave();
   G.net = null;
   heartbeat(false);
-  document.exitPointerLock();
   coopUI.open = !!reason; // the form again, to come back with the same code
   coopUI.say(reason);
-  if (G.state === 'menu') { showOverlay('title', 'Survive the Cinder Crucible.', 'CLICK TO FIGHT'); return; }
-  resetRun();
-  showOverlay('end', 'Ready for another run.', 'CLICK TO FIGHT');
+  if (G.state === 'menu') showOverlay(...TITLE); else toMenu();
 }
 
 // Browsers stop drawing pages that are covered or in the background. In a room the fight has to go on regardless,
@@ -416,7 +450,7 @@ function simulate(rdt, input) {
     G.abilities.update(dt, input);
     G.weapons.update(dt, input);
     G.climbHands.update(dt); // lowers the gun, so after the weapons
-    followPlayer(G.body, dt);
+    G.figure.follow(dt);
   }
   preview?.update(dt);
   G.enemies.update(world);
@@ -454,8 +488,7 @@ function advance(now) {
     G.time += rdt * 0.2;
     updateWorld(rdt * 0.2);
     if (G.state === 'menu') {
-      // The character stands in the arena beside the title panel while the camera drifts
-      poseOnTitle(G.body, camera, rdt);
+      G.figure.pose(camera, rdt, customize.isOpen() ? customize.view : 'menu', figureSide());
     }
   }
   G.input.endFrame();
@@ -467,7 +500,7 @@ function draw() {
   redraw = 9;
   renderer.clear();
   const outside = G.state !== 'menu' && preview?.outside;
-  if (outside) { G.body.root.visible = false; G.climbHands.hands.visible = false; } // the whole model shows instead
+  if (outside) { G.figure.hide(); G.climbHands.hands.visible = false; } // the whole model shows instead
   G.view = outside ? preview.camera : camera;
   renderer.render(scene, G.view);
   if (G.state !== 'menu' && !outside) {

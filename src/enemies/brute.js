@@ -1,4 +1,4 @@
-// Brute: a heavy furnace golem. Model, animation, AI and its shockwaves.
+// Brute: a heavy furnace golem. Model, animation and AI.
 //
 // Moves (e.move), each with a wind-up the player can read:
 //   slam    close range: both fists come down and send out a ring you can jump over
@@ -7,19 +7,17 @@
 import * as THREE from 'three';
 import { G, rand, damp, clamp, team } from '../core/state.js';
 import { rayWorld } from '../world/collision.js';
-import { dropClimb } from '../player/climb.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { StaticBatch, blockGeo, rockGeo } from '../world/geometry.js';
 import { level, surfaceMaterial } from '../core/quality.js';
 import { burnIn, newBurn } from '../fx/entrance.js';
+import { shake, strikePlayer } from './attacks.js';
 
 const SLAM = { range: 3.8, windup: 0.7, recover: 0.9, dmg: 24, radius: 7.5 };
 const CHARGE = { min: 8, max: 26, windup: 0.75, speed: 17, time: 1.5, turn: 0.5, reach: 1.9, dmg: 30, stun: 2 };
 const LEAP = { min: 5, max: 17, windup: 0.6, recover: 1.1, dmg: 24, radius: 6, rise: 1.6 };
 const GRAVITY = 28;     // same as enemy gravity in enemies.js
-const RING_SPEED = 15;
-const RING_CLEAR = 0.8; // feet higher than this above the ring pass over it
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3();
 
@@ -395,75 +393,4 @@ export function aiBrute(e, dt, p, enemies, rings) {
   const back = unreachable && dist < LEAP.min + 1 ? -1 : 1;
   const [sx, sz] = back < 0 ? enemies.steer(e, -nx, -nz, dt) : enemies.steer(e, wx, wz, dt);
   enemies.accelerate(e, sx, sz, back > 0 && dist < 2.2 && !e.way ? 0 : enemies.pace(e, dist), dt);
-}
-
-function shake(pos, amount) {
-  const near = 1 - clamp(pos.distanceTo(G.player.pos) / 22, 0, 1);
-  G.trauma = Math.min(1, G.trauma + amount * near);
-}
-
-// Hurts a player and throws them back. For another player, their own computer does it
-export function strikePlayer(p, dmg, from, nx, nz, push, lift) {
-  if (p.remote) { p.struck(dmg, from, nx, nz, push, lift); return; }
-  if (p.dead || p.invuln > 0) return;
-  p.damage(dmg, from);
-  p.dashTime = 0;
-  dropClimb(p); // knocked off the ledge
-  p.vel.set(nx * push, lift, nz * push);
-  p.grounded = false;
-}
-
-// ---------- Shockwaves ----------
-// Rings that spread along the ground, for every player to dodge on their own screen. Being airborne when one passes avoids it, and so does cover.
-export class Rings {
-  constructor(scene) {
-    const geo = new THREE.CylinderGeometry(1, 1, 1, 64, 1, true).translate(0, 0.5, 0);
-    const y = geo.attributes.position, col = new Float32Array(y.count * 3);
-    for (let i = 0; i < y.count; i++) col.fill(y.getY(i) > 0.5 ? 0 : 1, i * 3, i * 3 + 3); // fades out at the top
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    this.pool = [];
-    for (let i = 0; i < 6; i++) {
-      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff7a20, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
-      mesh.visible = false;
-      scene.add(mesh);
-      this.pool.push({ mesh, r: 0, max: 1, dmg: 0, hit: false, live: false });
-    }
-    this.idx = 0;
-  }
-
-  spawn(pos, radius, dmg) {
-    if (G.net?.host) G.net.tell('o', ...pos.toArray().map((v) => Math.round(v * 100) / 100), radius, dmg);
-    const w = this.pool[this.idx++ % this.pool.length];
-    w.mesh.position.copy(pos);
-    w.mesh.position.y += 0.05;
-    Object.assign(w, { r: 0, max: radius, dmg, hit: false, live: true });
-    G.fx.burst(_a.copy(pos).setY(pos.y + 0.2), 45, [0xffc060, 0xff6a10, 0x6a5a50], 9, 0.6, 0.16, 12, { up: 1 });
-    G.fx.flash(_a.setY(pos.y + 0.8), 0xff7a20, 90, 0.2);
-    G.sfx.slam(pos);
-    shake(pos, 0.55);
-  }
-
-  update(dt) {
-    const p = G.player;
-    for (const w of this.pool) {
-      if (!w.live) continue;
-      const prev = w.r, at = w.mesh.position;
-      w.r += RING_SPEED * dt;
-      if (w.r >= w.max) { w.live = w.mesh.visible = false; continue; }
-      const k = 1 - w.r / w.max;
-      w.mesh.visible = true;
-      w.mesh.scale.set(w.r, 0.35 + k * 0.75, w.r);
-      w.mesh.material.opacity = Math.min(1, k * 1.6);
-      if (w.hit || p.dead) continue;
-      const dx = p.pos.x - at.x, dz = p.pos.z - at.z, d = Math.hypot(dx, dz), dy = p.pos.y - at.y;
-      if (d > w.r || d < prev - 0.5 || dy > RING_CLEAR || dy < -1.5) continue;
-      w.hit = true;
-      _a.copy(at).setY(at.y + 0.6);
-      _d.set(dx, 0, dz).normalize();
-      if (d > 0.1 && rayWorld(_a, _d, d) < d - 0.4) continue; // behind cover
-      strikePlayer(p, w.dmg, at, _d.x, _d.z, 9, 6);
-    }
-  }
-
-  clear() { for (const w of this.pool) w.live = w.mesh.visible = false; }
 }

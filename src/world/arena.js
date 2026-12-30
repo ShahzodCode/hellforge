@@ -146,9 +146,16 @@ function buildSky(scene, map) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(250, 48, 24), skyMat);
   dome.renderOrder = 5; // after everything solid, so hidden sky pixels are never shaded
   scene.add(dome);
-  scene.fog = new THREE.Fog(0xb98a68, 40, 230);
+  scene.fog = new THREE.Fog(0xb23a1c, 40, 230);
   if (level().flat) return; // nothing there uses reflections
-  // Reflections and ambient light come from the same sky, over a warm rock-coloured ground
+  // Reflections and ambient light come from the same sky, over a warm rock-coloured ground. Most of its red is
+  // taken out and its brightness made up for: the sky looks like Hell, but the arena stays as clear as by day.
+  const lightMat = skyMat.clone();
+  lightMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.0, 0.95, 0.92), diffuseColor.rgb, 0.2) * 2.2;`);
+  };
+  dome.material = lightMat;
   const envScene = new THREE.Scene();
   const ground = new THREE.Mesh(new THREE.CircleGeometry(240, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x5a3d2c }));
   ground.position.y = -6;
@@ -159,6 +166,8 @@ function buildSky(scene, map) {
   pmrem.dispose();
   ground.geometry.dispose();
   ground.material.dispose();
+  lightMat.dispose();
+  dome.material = skyMat;
   scene.add(dome); // back from the reflection scene
 }
 
@@ -332,7 +341,7 @@ function buildOuterRing(solid, trim, rivetBand, IRON) {
     line(0, 37.43, 3.17, 13.6, 0.06);
     for (const t of [-6, -3, 3, 6]) block('iron', t, 40, 0.4, 0.42, 2.65, 5.18, { ...IRON, bevel: 0.05 }, false);
     block('rock', 0, 41.2, 3.4, 5, 2, 2.6, { tile: 4, tint: DARK, bevel: 0.1 });
-    band(0, 41.2, 5.08, 5.12, 2.72, 0.32);
+    band(0, 41.2, 5.04, 5.12, 2.72, 0.32); // ends just under the rock's top: level with it, the two would flicker
     line(0, 39.83, 5.24, 4.6, 0.06);
     // Steps up its two ends
     for (const s of [-1, 1]) {
@@ -348,9 +357,9 @@ function buildOuterRing(solid, trim, rivetBand, IRON) {
 
     // Ruins on both sides, mirrored on every other quarter so no two neighbours look alike
     const m = k % 2 ? -1 : 1;
-    const wall = (t, r, st, sr, h) => { block('rock', t, r, 0, st, h, sr, { tile: 4, bevel: 0.12 }); band(t, r, 0, st + 0.12, sr + 0.12, 0.4); };
+    const wall = (t, r, st, sr, h, lip = 0.12) => { block('rock', t, r, 0, st, h, sr, { tile: 4, bevel: 0.12 }); band(t, r, 0, st + lip, sr + lip, 0.28 + lip); };
     wall(m * 13.5, 34, 6.5, 1.1, 2.9);            // a broken corner
-    wall(m * 16.2, 36.6, 1.1, 4.1, 1.7);
+    wall(m * 16.2, 36.6, 1.1, 4.1, 1.7, 0.16);      // a wider foot, so the two never share a face
     block('iron', m * 11.6, 34, 2.9, 1.6, 0.3, 1.4, IRON);
     wall(-m * 11.5, 32.5, 1.8, 1.8, 5);           // a colonnade
     wall(-m * 15.5, 35.5, 1.8, 1.8, 3.2);

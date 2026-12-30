@@ -7,3 +7,5 @@ package.json
 package-lock.json
 wrangler.jsonc
 README.md
+assets/models/player/slayer_player.glb
+assets/models/player/slayer_body.glb

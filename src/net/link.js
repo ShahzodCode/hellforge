@@ -7,7 +7,7 @@
 //   link.send(data)  to everyone else,  link.send(data, id)  to one player
 //
 // Add ?lag=80 to the address to try a slow connection: every message arrives 80 to 120 ms late.
-export const PROTOCOL = 1; // same number as in server/room.mjs
+export const PROTOCOL = 2; // same number as in server/room.mjs
 const LETTERS = 'ABCDEFGHJKMNPQRSTVWXYZ';
 const LAG = Number(new URLSearchParams(location.search).get('lag')) || 0;
 const QUIET = 25000; // ms without a message after which a sign of life is sent, or the line would be cut

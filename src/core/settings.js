@@ -21,9 +21,7 @@ export const ACTIONS = [
   { id: 'revive', label: 'Help a teammate up (hold)', key: 'KeyE', group: 'Combat' },
   { id: 'weapon1', label: 'Scattergun', key: 'Digit1', group: 'Weapons' },
   { id: 'weapon2', label: 'Pulse rifle', key: 'Digit2', group: 'Weapons' },
-  { id: 'weapon3', label: 'Harrow', key: 'Digit3', group: 'Weapons' },
-  { id: 'weapon4', label: 'Siege launcher', key: 'Digit4', group: 'Weapons' },
-  { id: 'weapon5', label: 'Rail lance', key: 'Digit5', group: 'Weapons' },
+  { id: 'weapon3', label: 'Siege launcher', key: 'Digit3', group: 'Weapons' },
   { id: 'lastWeapon', label: 'Last weapon', key: 'KeyQ', group: 'Weapons' },
 ];
 
@@ -49,7 +47,7 @@ export const SCHEMA = [
   { tab: 'controls', title: 'CONTROLS', sections: [
     { title: 'MOUSE', items: [
       { key: 'controls.sensitivity', label: 'Sensitivity', type: 'slider', min: 0.1, max: 4, step: 0.05, fmt: (v) => v.toFixed(2) },
-      { key: 'controls.aimSensitivity', label: 'Aim sensitivity', hint: 'While zoomed with the pulse rifle or rail lance', type: 'slider', min: 0.1, max: 1.5, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
+      { key: 'controls.aimSensitivity', label: 'Aim sensitivity', hint: 'While zoomed with the pulse rifle', type: 'slider', min: 0.1, max: 1.5, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
       { key: 'controls.invertY', label: 'Invert Y axis', type: 'toggle' },
       { key: 'controls.wheelSwitch', label: 'Mouse wheel switches weapon', type: 'toggle' },
     ] },
@@ -101,6 +99,7 @@ function defaults() {
     gameplay: { fov: 90, weaponFov: 58, shake: 1, bob: 1, hudScale: 1, crosshairScale: 1, showFps: false },
     video: { preset: 'high', dynamicResolution: true, tuned: false, suggested: 'high', ...PRESETS.high },
     coop: { name: '' },
+    look: {}, // see player/look.js
     audio: { master: 1, music: 0.7, effects: 1, muteUnfocused: false },
   };
 }

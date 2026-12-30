@@ -1,691 +1,184 @@
-"""Rig + animate the supplied static humanoid GLB and export the game-ready husk.glb.
-
-blender -b --factory-startup --python build_husk.py -- <source.glb> <output.glb>
-
-Work space ("raw"): Blender Z-up metres at source scale, character facing -Y (glTF +Z),
-character's left = +X. Everything is scaled to HEIGHT and dropped on the floor at the end.
-"""
-import bpy, sys, math, json, struct, tempfile, os
-import numpy as np
-from mathutils import Matrix, Vector
-
-SRC, OUT = sys.argv[sys.argv.index('--') + 1:][:2]
-HEIGHT, FPS = 1.9, 30
-rad = math.radians
-
-# ------------------------------------------------------------------ import
-bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.gltf(filepath=SRC)
-scene = bpy.context.scene
-scene.render.fps = FPS
-
-R0 = Matrix.Rotation(-math.pi / 2, 4, 'Z') @ Matrix.Scale(.01, 4)
-parts = []
-for o in [o for o in bpy.data.objects if o.type == 'MESH']:
-    if 'wounds' in o.material_slots[0].material.name:   # invisible overlay
-        bpy.data.objects.remove(o)
-        continue
-    m = R0 @ o.matrix_world
-    o.parent = None
-    o.matrix_world = Matrix()
-    o.data.transform(m)
-    parts.append(o)
-for o in list(bpy.data.objects):
-    if o.type != 'MESH':
-        bpy.data.objects.remove(o)
-
-# ------------------------------------------------------------------ materials (spec/gloss -> metal/rough)
-raw = open(SRC, 'rb').read()
-jl = struct.unpack('<I', raw[12:16])[0]
-J = json.loads(raw[20:20 + jl])
-tmp = tempfile.mkdtemp()
-
-
-def src_image(tex):
-    """Decode a source texture to a float array of its stored (non-linearised) values."""
-    im = J['images'][J['textures'][tex]['source']]
-    bv = J['bufferViews'][im['bufferView']]
-    s = 28 + jl + bv.get('byteOffset', 0)
-    p = os.path.join(tmp, f'{tex}.png')
-    open(p, 'wb').write(raw[s:s + bv['byteLength']])
-    i = bpy.data.images.load(p)
-    i.colorspace_settings.name = 'Non-Color'
-    i.alpha_mode = 'CHANNEL_PACKED'
-    w, h = i.size
-    a = np.empty(w * h * 4, np.float32)
-    i.pixels.foreach_get(a)
-    return a.reshape(h, w, 4)
-
-
-def new_image(name, a, srgb):
-    h, w = a.shape[:2]
-    a = a.copy()
-    a[..., 3] = 1
-    i = bpy.data.images.new(name, w, h, alpha=False)
-    i.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'
-    i.pixels.foreach_set(a.ravel())
-    i.filepath_raw = os.path.join(tmp, name + '.png')
-    i.file_format = 'PNG'
-    i.save()
-    return i
-
-
-def lin(c): return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
-def srgb(c): return np.where(c <= .0031308, c * 12.92, 1.055 * np.maximum(c, 1e-9) ** (1 / 2.4) - .055)
-
-
-def convert(md):
-    n = md['name'].replace('zombie_tier1_', 'husk_')
-    sg = md['extensions']['KHR_materials_pbrSpecularGlossiness']
-    m = bpy.data.materials.new(n)
-    m.use_nodes = True
-    m.use_backface_culling = not md.get('doubleSided', False)
-    nt = m.node_tree
-    bsdf = next(x for x in nt.nodes if x.type == 'BSDF_PRINCIPLED')
-    bsdf.inputs['Metallic'].default_value = 0
-
-    def tex(img):
-        t = nt.nodes.new('ShaderNodeTexImage')
-        t.image = img
-        return t
-    d = src_image(sg['diffuseTexture']['index'])
-    d[..., :3] = srgb(lin(d[..., :3]) * np.array(sg['diffuseFactor'][:3], np.float32))
-    nt.links.new(tex(new_image(n + '_color', d, True)).outputs['Color'], bsdf.inputs['Base Color'])
-    gf = sg.get('glossinessFactor', 1)
-    gloss = src_image(sg['specularGlossinessTexture']['index'])[..., 3] if 'specularGlossinessTexture' in sg else None
-    if gloss is not None and gloss.min() < .99:
-        h, w = gloss.shape
-        if w > 512:                                     # roughness does not need 1K
-            k = w // 512
-            gloss = gloss.reshape(h // k, k, w // k, k).mean((1, 3))
-        r = np.zeros(gloss.shape + (4,), np.float32)
-        r[..., 0] = 1
-        r[..., 1] = 1 - gloss * gf
-        sep = nt.nodes.new('ShaderNodeSeparateColor')
-        nt.links.new(tex(new_image(n + '_rough', r, False)).outputs['Color'], sep.inputs[0])
-        nt.links.new(sep.outputs['Green'], bsdf.inputs['Roughness'])
-        print(n, 'mean roughness', float(r[..., 1].mean()))
-    else:
-        bsdf.inputs['Roughness'].default_value = 1 - gf
-    nm = nt.nodes.new('ShaderNodeNormalMap')
-    nt.links.new(tex(new_image(n + '_normal', src_image(md['normalTexture']['index']), False)).outputs['Color'],
-                 nm.inputs['Color'])
-    nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
-    if 'emissiveTexture' in md:
-        nt.links.new(tex(new_image(n + '_emissive', src_image(md['emissiveTexture']['index']), True)).outputs['Color'],
-                     bsdf.inputs['Emission Color'])
-        bsdf.inputs['Emission Strength'].default_value = \
-            md['extensions'].get('KHR_materials_emissive_strength', {}).get('emissiveStrength', 1)
-    return m
-
-
-conv = {md['name']: convert(md) for md in J['materials'] if 'wounds' not in md['name']}
-for o in parts:
-    o.material_slots[0].material = conv[o.material_slots[0].material.name.split('.')[0]]
-
-# ------------------------------------------------------------------ join
-bpy.ops.object.select_all(action='DESELECT')
-for o in parts:
-    o.select_set(True)
-bpy.context.view_layer.objects.active = parts[0]
-bpy.ops.object.join()
-body = bpy.context.view_layer.objects.active
-body.name = body.data.name = 'husk_body'
-V = np.array([v.co[:] for v in body.data.vertices])
-
-# ------------------------------------------------------------------ skeleton (raw space, left side; right is mirrored)
-BONES = [  # name, parent, head, tail
-    ('hips', None, (0, .005, 1.02), (0, .005, 1.12)),
-    ('spine1', 'hips', (0, .005, 1.12), (0, .015, 1.27)),
-    ('spine2', 'spine1', (0, .015, 1.27), (0, .025, 1.42)),
-    ('chest', 'spine2', (0, .025, 1.42), (0, .03, 1.65)),
-    ('neck', 'chest', (0, .03, 1.65), (0, .01, 1.76)),
-    ('head', 'neck', (0, .01, 1.76), (0, .01, 1.99)),
-    ('jaw', 'head', (0, -.03, 1.81), (0, -.135, 1.74)),
-    ('clavicle', 'chest', (.03, .0, 1.62), (.195, .034, 1.59)),
-    ('upperarm', 'clavicle', (.195, .034, 1.59), (.485, .034, 1.585)),
-    ('forearm', 'upperarm', (.485, .034, 1.585), (.765, .012, 1.575)),
-    ('hand', 'forearm', (.765, .012, 1.575), (.895, .015, 1.565)),
-    ('fingers', 'hand', (.895, .015, 1.565), (.955, .015, 1.555)),
-    ('fingertips', 'fingers', (.955, .015, 1.555), (1.025, .015, 1.545)),
-    ('thumb', 'hand', (.825, -.055, 1.55), (.905, -.11, 1.535)),
-    ('thigh', 'hips', (.095, 0, 1.0), (.1, -.012, .571)),
-    ('shin', 'thigh', (.1, -.012, .571), (.1, .025, .122)),
-    ('foot', 'shin', (.1, .025, .122), (.105, -.14, .01)),
-    ('toe', 'foot', (.105, -.14, .01), (.105, -.225, .005)),
-]
-CENTRAL = {'hips', 'spine1', 'spine2', 'chest', 'neck', 'head', 'jaw'}
-
-
-# ------------------------------------------------------------------ weights: a smooth function of position only,
-# so coincident vertices of different parts can never separate.
-def ss(x, a, b):
-    t = np.clip((x - a) / (b - a), 0, 1)
-    return t * t * (3 - 2 * t)
-
-
-def weights(P):
-    X, y, z = P.T
-    x = np.abs(X)
-    W = {}
-    # --- arm chain
-    d = (x - .2) * .95 + (z - 1.575) * .31
-    arm = ss(d, -.085, .075) * (1 - ss(z, 1.70, 1.76))
-    elbow, wrist = ss(x, .485 - .055, .485 + .055), ss(x, .765 - .045, .765 + .035)
-    knuck, tip = ss(x, .88, .915), ss(x, .94, .97)
-    thumb = ss((-(y + .055) - .42 * (x - .857)) * .92, -.008, .014) * ss(x, .80, .845)
-    # --- leg chain
-    hipline = .95 + .75 * x
-    leg = ss(hipline - z, -.075, .075)
-    hw = .004 + .03 * ss(z, .88, .95)
-    left = ss(X, -hw, hw)
-    knee = ss(.571 - z, -.07, .07)
-    ankle = ss(.115 - z + .25 * (.025 - y), -.045, .045)
-    toe = ss(-y, .115, .165)
-    # --- trunk
-    s1, s2, s3 = ss(z, 1.05, 1.19), ss(z, 1.19, 1.35), ss(z, 1.34, 1.50)
-    nk = ss(z, 1.60, 1.71) * (1 - ss(x, .065, .125) * (1 - ss(z, 1.69, 1.75)))
-    hd = ss(z - (1.755 + .6 * y), -.035, .035)
-    hd = np.maximum(hd, ss(z, 1.80, 1.83))
-    jw = ss((1.8075 + .21 * (y + .03)) - z, 0, .014) * ss(-y, .035, .075) * hd
-    cl = ss(x, .035, .15) * ss(z, 1.44, 1.60)
-
-    trunk = (1 - arm)
-    low = trunk * (1 - s1)
-    W['hips'] = low * (1 - leg)
-    W['spine1'] = trunk * s1 * (1 - s2)
-    W['spine2'] = trunk * s1 * s2 * (1 - s3)
-    top = trunk * s1 * s2 * s3
-    W['neck'] = top * nk * (1 - hd)
-    W['head'] = top * nk * hd * (1 - jw)
-    W['jaw'] = top * nk * hd * jw
-    W['chest'] = top * (1 - nk) * (1 - cl)
-    side = {
-        'clavicle': top * (1 - nk) * cl,
-        'upperarm': arm * (1 - elbow),
-        'forearm': arm * elbow * (1 - wrist),
-        'hand': arm * wrist * (1 - thumb) * (1 - knuck),
-        'fingers': arm * wrist * (1 - thumb) * knuck * (1 - tip),
-        'fingertips': arm * wrist * (1 - thumb) * knuck * tip,
-        'thumb': arm * wrist * thumb,
-    }
-    for k, w in side.items():
-        W[k + '_l'], W[k + '_r'] = w * (X >= 0), w * (X < 0)
-    lg = low * leg
-    legs = {'thigh': lg * (1 - knee), 'shin': lg * knee * (1 - ankle),
-            'foot': lg * knee * ankle * (1 - toe), 'toe': lg * knee * ankle * toe}
-    for k, w in legs.items():
-        W[k + '_l'], W[k + '_r'] = w * left, w * (1 - left)
-    return W
-
-
-W = weights(V)
-# the eyeballs are rigid to the head
-eye_slot = next(i for i, s in enumerate(body.material_slots) if 'eyes' in s.material.name)
-eyev = {v for p in body.data.polygons if p.material_index == eye_slot for v in p.vertices}
-names = list(W)
-M = np.stack([W[n] for n in names], 1)
-M[list(eyev)] = np.eye(len(names))[names.index('head')]
-# teeth and tongue are loose islands: upper set rigid to the head, lower set and tongue to the jaw
-head_slot = next(i for i, sl in enumerate(body.material_slots) if 'head' in sl.material.name)
-key = [tuple(np.round(v, 5)) for v in V]          # weld UV-split vertices by position
-root = {k: k for k in key}
-
-
-def find(k):
-    while root[k] != k:
-        root[k] = root[root[k]]
-        k = root[k]
-    return k
-
-
-headv = set()
-for p in body.data.polygons:
-    if p.material_index == head_slot:
-        headv.update(p.vertices)
-        for v in p.vertices[1:]:
-            root[find(key[v])] = find(key[p.vertices[0]])
-isl = {}
-for v in headv:
-    isl.setdefault(find(key[v]), []).append(v)
-for vs in sorted(isl.values(), key=len)[:-1]:
-    M[vs] = np.eye(len(names))[names.index('head' if V[vs, 2].mean() > 1.79 else 'jaw')]
-print('loose mouth islands', len(isl) - 1)
-order = np.argsort(-M, 1)
-for i in range(len(M)):
-    M[i, order[i, 4:]] = 0
-M[M < .004] = 0
-M /= M.sum(1, keepdims=True)
-assert np.isfinite(M).all() and np.allclose(M.sum(1), 1)
-
-# ------------------------------------------------------------------ to final space
-zmin, zmax = V[:, 2].min(), V[:, 2].max()
-S = HEIGHT / (zmax - zmin)
-body.data.transform(Matrix.Scale(S, 4) @ Matrix.Translation((0, 0, -zmin)))
-def fin(p): return Vector((p[0] * S, p[1] * S, (p[2] - zmin) * S))
-
-
-arm_d = bpy.data.armatures.new('husk_rig')
-rig = bpy.data.objects.new('husk', arm_d)
-scene.collection.objects.link(rig)
-bpy.context.view_layer.objects.active = rig
-bpy.ops.object.mode_set(mode='EDIT')
-PARENT, H, T, ORDER = {}, {}, {}, []
-for n, par, h, t in BONES:
-    for sfx, sx in ([('', 1)] if n in CENTRAL else [('_l', 1), ('_r', -1)]):
-        b = arm_d.edit_bones.new(n + sfx)
-        b.head, b.tail = fin((h[0] * sx, *h[1:])), fin((t[0] * sx, *t[1:]))
-        if par:
-            pn = par if par in CENTRAL else par + sfx
-            b.parent = arm_d.edit_bones[pn]
-        PARENT[b.name] = b.parent.name if par else None
-        H[b.name], T[b.name] = b.head.copy(), b.tail.copy()
-        ORDER.append(b.name)
-bpy.ops.object.mode_set(mode='OBJECT')
-REST = {b.name: b.matrix_local.to_3x3() for b in arm_d.bones}
-
-for j, n in enumerate(names):
-    g = body.vertex_groups.new(name=n)
-    for i in np.nonzero(M[:, j])[0]:
-        g.add([int(i)], float(M[i, j]), 'REPLACE')
-body.parent = rig
-body.modifiers.new('rig', 'ARMATURE').object = rig
-
-# ------------------------------------------------------------------ posing
-# Rotations are written in the character's own rest axes: +X pitch = bow forward,
-# +Y roll = lean to its left, +Z yaw = turn to its left.
-def RX(a): return Matrix.Rotation(rad(a), 3, 'X')
-def RY(a): return Matrix.Rotation(rad(a), 3, 'Y')
-def RZ(a): return Matrix.Rotation(rad(a), 3, 'Z')
-def E(p, r=0, y=0): return RZ(y) @ RY(r) @ RX(p)
-
-
-def frame(d, n):
-    d = d.normalized()
-    n = (n - d * n.dot(d)).normalized()
-    return Matrix((n, d, n.cross(d))).transposed()
-
-
-def solve(p):
-    """params -> (local rest-axis rotations, hips offset)"""
-    L, Wr, pos = {}, {}, {}
-
-    def put(n, r):
-        q = PARENT[n]
-        L[n] = r
-        Wr[n] = Wr[q] @ r
-        pos[n] = pos[q] + Wr[q] @ (H[n] - H[q])
-
-    def put_world(n, w):
-        put(n, Wr[PARENT[n]].transposed() @ w)
-
-    off = Vector(p['hip'])
-    L['hips'] = Wr['hips'] = E(*p['hipR'])
-    pos['hips'] = H['hips'] + off
-    for n in ('spine1', 'spine2', 'chest', 'neck', 'head'):
-        put(n, E(*p[n]))
-    put('jaw', RX(p['jaw']))
-    for sfx, s in (('_l', 1), ('_r', -1)):
-        A = p['arm' + sfx]
-        up, fwd = A['clav']
-        put('clavicle' + sfx, RZ(-s * fwd) @ RY(-s * up))
-        put('upperarm' + sfx, RZ(-s * A['cross']) @ RX(-A['swing']) @ RY(s * A['lower']) @ RX(A['twist']))
-        put('forearm' + sfx, RZ(-s * A['elbow']) @ RX(A['pron']))
-        put('hand' + sfx, RZ(-s * A['dev']) @ RY(s * A['flex']))
-        c = A['curl']
-        put('fingers' + sfx, RY(s * c * .55))
-        put('fingertips' + sfx, RY(s * c))
-        put('thumb' + sfx, RY(s * c * .35) @ RZ(s * c * .3))
-        # --- leg: foot placed by the ball of the foot, two-bone IK up to the hip
-        F = p['foot' + sfx]
-        ball0, ank0 = H['toe' + sfx], H['foot' + sfx]
-        fw = RZ(s * F['yaw']) @ RY(s * F['roll']) @ RX(F['pitch'])
-        ank = ball0 + Vector((s * F['x'], F['y'], F['z'])) + fw @ (ank0 - ball0)
-        put('thigh' + sfx, Matrix.Identity(3))
-        hip = pos['thigh' + sfx]
-        a = (H['shin' + sfx] - H['thigh' + sfx]).length
-        b = (ank0 - H['shin' + sfx]).length
-        v = ank - hip
-        dist = min(max(v.length, .28), (a + b) * .992)
-        u = v.normalized()
-        pole = Wr['hips'] @ (RZ(s * F['knee']) @ Vector((0, -1, 0)))
-        if F.get('polew') is not None:
-            pole = pole.lerp(Vector(F['polew']), F['pw'])
-        pole = (pole - u * pole.dot(u)).normalized()
-        ca = (a * a + dist * dist - b * b) / (2 * a * dist)
-        knee = hip + u * (a * ca) + pole * (a * math.sqrt(max(0, 1 - ca * ca)))
-        end = hip + u * dist
-        n = pole.cross(u)
-        for bn, dv, rest in (('thigh', knee - hip, H['shin' + sfx] - H['thigh' + sfx]),
-                             ('shin', end - knee, ank0 - H['shin' + sfx])):
-            put_world(bn + sfx, frame(dv, n) @ frame(rest, Vector((1, 0, 0))).transposed())
-        put_world('foot' + sfx, fw)
-        put('toe' + sfx, RX(-F['toe']))
-    return L, off
-
-
-def ARM(lower=78, swing=0, cross=0, twist=0, elbow=20, pron=0, flex=0, dev=0, curl=25, clav=(0, 0)):
-    return dict(lower=lower, swing=swing, cross=cross, twist=twist, elbow=elbow, pron=pron,
-                flex=flex, dev=dev, curl=curl, clav=clav)
-
-
-def FOOT(x=0, y=0, z=0, pitch=0, yaw=8, roll=0, toe=None, knee=6, **k):
-    return dict(x=x, y=y, z=z, pitch=pitch, yaw=yaw, roll=roll, toe=max(0, pitch) * .8 if toe is None else toe,
-                knee=knee, **k)
-
-
-def K(t, *keys, loop=None):
-    """Monotone cubic through (time, value) keys: eased, no overshoot. Scalar or tuple values."""
-    if isinstance(keys[0][1], tuple):
-        return tuple(K(t, *[(k, v[i]) for k, v in keys], loop=loop) for i in range(len(keys[0][1])))
-    ts, vs = [k[0] for k in keys], [float(k[1]) for k in keys]
-    if loop:
-        t = t % loop
-        ts = [ts[-1] - loop] + ts + [ts[0] + loop]
-        vs = [vs[-1]] + vs + [vs[0]]
-        if t < ts[1] and ts[0] > t:
-            t += loop
-    if t <= ts[0]: return vs[0]
-    if t >= ts[-1]: return vs[-1]
-    n = len(ts)
-    h = [ts[i + 1] - ts[i] for i in range(n - 1)]
-    s = [(vs[i + 1] - vs[i]) / h[i] for i in range(n - 1)]
-    m = [0.] * n
-    for i in range(1, n - 1):
-        if s[i - 1] * s[i] > 0:
-            m[i] = 3 * (h[i - 1] + h[i]) / ((2 * h[i] + h[i - 1]) / s[i - 1] + (h[i] + 2 * h[i - 1]) / s[i])
-    if loop:
-        for a, b, c, d in ((0, 0, n - 3, n - 3), (n - 1, n - 1, 2, 2)):
-            m[a] = m[c]
-    i = max(j for j in range(n - 1) if ts[j] <= t)
-    x = (t - ts[i]) / h[i]
-    return ((1 + 2 * x) * (1 - x) ** 2 * vs[i] + x * (1 - x) ** 2 * h[i] * m[i]
-            + x * x * (3 - 2 * x) * vs[i + 1] + x * x * (x - 1) * h[i] * m[i + 1])
-
-
-def mix(a, b, w):
-    if isinstance(a, dict): return {k: mix(a[k], b[k], w) if k in b else a[k] for k in a}
-    if isinstance(a, tuple): return tuple(mix(x, y, w) for x, y in zip(a, b))
-    return a if a is None else a + (b - a) * w
-
-
-# --- idle: hunched sway, laboured breath, irregular twitches
-def idle(t, T=2.5):
-    s = lambda k, ph=0: math.sin(2 * math.pi * (k * t / T + ph))
-    br = s(2, .0)
-    tw = lambda c, w=.07: math.exp(-(((t - c + T / 2) % T - T / 2) / w) ** 2)
-    j1, j2 = tw(.92) - .6 * tw(1.05), tw(1.86, .06) - .5 * tw(1.98, .07)
-    sw = s(1)
-    return dict(
-        hip=(.022 * sw, .01 + .006 * s(1, .2), -.055 - .006 * s(2, .1)),
-        hipR=(9 + 1 * s(1, .3), 1.8 * sw, -7 + 1.5 * s(1, .1)),
-        spine1=(9 + 1.2 * br, -1.5 * s(1, -.04), 2), spine2=(11 + 1.8 * s(2, -.05), -1.5 * s(1, -.08), 3),
-        chest=(13 - 2.6 * s(2, -.1), -1.2 * s(1, -.12) + 3 * j2, 3 + 3 * j2),
-        neck=(2 + 1.5 * s(2, -.16), 5 + 2 * s(1, -.15) + 5 * j1, 2 + 5 * j1),
-        head=(-26 + 2 * s(2, -.2) - 5 * j1, 7 + 3 * s(1, -.2) + 9 * j1, -2 + 5 * s(1, .35) + 9 * j1),
-        jaw=3 + 3 * s(2, -.12) + 6 * j1,
-        arm_l=ARM(lower=73 + 1.5 * s(1, -.1), swing=34 + 3 * s(1, -.12) + 2 * br, cross=-4, twist=2,
-                  elbow=38 + 4 * s(1, -.2) + 7 * j2, pron=34, flex=20 + 4 * s(1, -.26) + 10 * j2,
-                  curl=34 + 5 * s(2, -.2) + 22 * j2, clav=(3 - 3 * s(2, -.1), 9)),
-        arm_r=ARM(lower=77 - 1.5 * s(1, -.1), swing=24 - 3 * s(1, -.14) + 2 * br, cross=-6, twist=-2,
-                  elbow=26 + 4 * s(1, .3), pron=28, flex=14 + 5 * s(1, .22),
-                  curl=28 + 5 * s(2, -.25) + 16 * j1, clav=(-4 - 3 * s(2, -.1), 12)),
-        foot_l=FOOT(x=.045, y=-.07, yaw=12), foot_r=FOOT(x=.05, y=.085, yaw=22))
-
-
-# --- run: 0.8 s cycle, feet planted at exactly 5.4 m/s, left arm clawing out, right arm flailing
-def run(t, T=.8, V_=5.4):
-    s = lambda k, ph=0: math.sin(2 * math.pi * (k * t / T + ph))
-    by = -H['toe_l'].y
-    y0, y1 = -.51, .41                       # ball of the foot at contact / toe-off
-    st = (y1 - y0) / V_                      # stance time
-
-    def foot(t0, lift, drag, x):
-        u = (t - t0) % T
-        if u < st:
-            q = u / st
-            y, z = y0 + V_ * u, 0
-            pitch = K(q, (0, -6), (.25, 0), (.5, 8), (1, 56))
-            tb = max(0, pitch)
-        else:
-            q = (u - st) / (T - st)
-            y = K(q, (0, y1), (.10, y1 + .13), (.36, .36), (.62, -.16), (.86, -.545), (.93, -.575), (1, y0))
-            z = K(q, (0, 0), (.14, .17), (.36, lift), (.6, lift * .72), (.84, .12), (1, 0))
-            pitch = K(q, (0, 56), (.14, 78 + drag), (.38, 72), (.64, 26), (.88, -10), (1, -6))
-            tb = K(q, (0, 56), (.2, 20), (.5, 6), (1, 0))
-        return FOOT(x=x, y=y + by, z=z, pitch=pitch, yaw=5, toe=tb, knee=4)
-    c = .085 / T                              # mid-stance phase of the left foot
-    bob = lambda ph=0: math.cos(2 * math.pi * 2 * (t / T - c - .03 - ph))   # +1 = lowest
-    sw = lambda ph=0: math.cos(2 * math.pi * (t / T - ph))                  # +1 = left foot contact
-    return dict(
-        hip=(.024 * sw(c), -.03, -.098 - .036 * bob() - .010 * sw(c)),
-        hipR=(17 + 2.5 * bob(.05), -3.5 * sw(c), -11 * sw(.0)),
-        spine1=(8 + 2 * bob(.08), 3 * sw(c + .03), 5 * sw(.03)),
-        spine2=(9 + 2.5 * bob(.11), 3 * sw(c + .05), 7 * sw(.05)),
-        chest=(9 + 3 * bob(.14), 3 * sw(c + .08) + 3, 8 * sw(.07) - 6),
-        neck=(-8 - 2 * bob(.12), 2 * sw(c + .1), -5 * sw(.09) + 3),
-        head=(-27 - 5 * bob(.2), 6 + 5 * sw(c + .16), -4 * sw(.12) + 3),
-        jaw=9 + 5 * bob(.2),
-        arm_l=ARM(lower=74, swing=104 - 11 * sw(.08) + 5 * bob(.16), cross=-3, twist=14,
-                  elbow=34 + 13 * sw(.16), pron=52, flex=-14 + 11 * sw(.24), curl=36 + 12 * sw(.3),
-                  clav=(6 - 3 * bob(.1), 16 - 4 * sw(.05))),
-        arm_r=ARM(lower=68, swing=72 + 19 * sw(.08) + 7 * bob(.18), cross=-13, twist=8,
-                  elbow=60 - 17 * sw(.17), pron=46, flex=4 - 17 * sw(.26), curl=42 - 12 * sw(.3),
-                  clav=(3 - 4 * bob(.12), 8 + 6 * sw(.05))),
-        foot_l=foot(0, .40, 0, -.03), foot_r=foot(T * .5, .31, 8, -.015))
-
-
-HIT = .38
-
-
-# --- attack: right claw goes up and back, whips diagonally down across the front
-def attack(t, T=.9):
-    a = idle(0)
-    w = K(t, (0, 0), (.12, 1), (.68, 1), (T, 0))
-    p = dict(
-        hip=K(t, (0, a['hip']), (.20, (-.035, .075, -.10)), (HIT, (.03, -.15, -.145)), (.50, (.045, -.165, -.165)),
-              (.66, (.02, -.07, -.10)), (T, a['hip'])),
-        hipR=K(t, (0, a['hipR']), (.19, (0, -3, -24)), (.35, (17, 3, 17)), (.48, (20, 4, 24)), (.68, (13, 2, 4)),
-               (T, a['hipR'])),
-        spine1=K(t, (0, a['spine1']), (.20, (0, -2, -9)), (.36, (10, 2, 9)), (.50, (14, 3, 12)), (.70, (11, 1, 4)),
-                 (T, a['spine1'])),
-        spine2=K(t, (0, a['spine2']), (.21, (-3, -4, -12)), (.37, (11, 3, 12)), (.52, (16, 4, 15)), (.72, (13, 1, 5)),
-                 (T, a['spine2'])),
-        chest=K(t, (0, a['chest']), (.22, (-5, -6, -15)), (HIT, (12, 4, 15)), (.54, (17, 6, 18)), (.74, (15, 1, 6)),
-                (T, a['chest'])),
-        neck=K(t, (0, a['neck']), (.22, (4, 0, 14)), (HIT, (-6, 0, -12)), (.55, (0, 2, -10)), (.76, (3, 5, 0)),
-               (T, a['neck'])),
-        head=K(t, (0, a['head']), (.22, (-9, 4, 26)), (HIT, (-32, -5, -20)), (.56, (-26, -6, -16)),
-               (.78, (-30, 6, -4)), (T, a['head'])),
-        jaw=K(t, (0, a['jaw']), (.22, 6), (.36, 24), (.5, 18), (T, a['jaw'])),
-        arm_r=ARM(
-            lower=K(t, (0, a['arm_r']['lower']), (.21, 42), (.31, 58), (HIT, 80), (.5, 86), (T, a['arm_r']['lower'])),
-            swing=K(t, (0, a['arm_r']['swing']), (.10, 60), (.23, 150), (.29, 152), (HIT, 126), (.45, 82), (.54, 48), (.62, 40),
-                    (T, a['arm_r']['swing'])),
-            cross=K(t, (0, a['arm_r']['cross']), (.23, -26), (.31, -44), (HIT, -42), (.50, 30), (.62, 28),
-                    (T, a['arm_r']['cross'])),
-            twist=K(t, (0, a['arm_r']['twist']), (.22, 0), (HIT, 20), (.6, 20), (T, a['arm_r']['twist'])),
-            elbow=K(t, (0, a['arm_r']['elbow']), (.22, 100), (.29, 92), (HIT, 14), (.50, 24), (.64, 50),
-                    (T, a['arm_r']['elbow'])),
-            pron=K(t, (0, a['arm_r']['pron']), (.22, 20), (HIT, 52), (T, a['arm_r']['pron'])),
-            flex=K(t, (0, a['arm_r']['flex']), (.24, -42), (.32, -36), (.42, 16), (.52, 40), (T, a['arm_r']['flex'])),
-            curl=K(t, (0, a['arm_r']['curl']), (.20, 18), (.34, 30), (.44, 52), (.56, 58), (T, a['arm_r']['curl'])),
-            clav=K(t, (0, a['arm_r']['clav']), (.22, (22, -10)), (HIT, (6, 26)), (.52, (-4, 24)),
-                   (T, a['arm_r']['clav']))),
-        arm_l=ARM(
-            lower=K(t, (0, a['arm_l']['lower']), (.24, 66), (.42, 58), (T, a['arm_l']['lower'])),
-            swing=K(t, (0, a['arm_l']['swing']), (.21, 82), (.42, 6), (.56, 2), (T, a['arm_l']['swing'])),
-            cross=K(t, (0, a['arm_l']['cross']), (.21, 12), (.42, -10), (T, a['arm_l']['cross'])),
-            twist=a['arm_l']['twist'],
-            elbow=K(t, (0, a['arm_l']['elbow']), (.22, 48), (.45, 66), (T, a['arm_l']['elbow'])),
-            pron=a['arm_l']['pron'],
-            flex=K(t, (0, a['arm_l']['flex']), (.24, -10), (.5, 30), (T, a['arm_l']['flex'])),
-            curl=K(t, (0, a['arm_l']['curl']), (.24, 22), (.5, 55), (T, a['arm_l']['curl'])),
-            clav=K(t, (0, a['arm_l']['clav']), (.22, (4, 18)), (.44, (4, -8)), (T, a['arm_l']['clav']))),
-        # right leg drives, left leg lunges and slams down just before the hit
-        foot_l=FOOT(x=.045, yaw=12,
-                    y=K(t, (0, -.07), (.13, -.06), (.33, -.33), (.62, -.33), (.80, -.07)),
-                    z=K(t, (0, 0), (.13, .015), (.24, .11), (.335, 0), (.62, 0), (.71, .05), (.80, 0)),
-                    pitch=K(t, (0, 0), (.13, 12), (.25, -8), (.335, 0), (.62, 0), (.70, 16), (.80, 0))),
-        foot_r=FOOT(x=.05, y=.085, yaw=22, pitch=K(t, (0, 0), (.22, 0), (.38, 30), (.55, 32), (.75, 0))))
-    del w
-    return p
-
-
-# --- hit: sharp snap back, damped return
-def hit(t, T=11 / 30):
-    a = idle(0)
-    f = lambda pk, v, d=0: K(t, (0, 0), (pk + d, v), (pk + .13 + d, -.14 * v), (T, 0))
-    add = lambda n, v, d=0: tuple(x + f(.07, y, d) for x, y in zip(a[n], v))
-    p = dict(a)
-    p['hip'] = tuple(x + f(.08, y) for x, y in zip(a['hip'], (-.02, .07, -.035)))
-    p['hipR'] = add('hipR', (-8, -3, -7))
-    p['spine1'], p['spine2'] = add('spine1', (-9, -2, -6)), add('spine2', (-12, -3, -9), .005)
-    p['chest'], p['neck'] = add('chest', (-15, -5, -12), .01), add('neck', (9, -5, 5), .0)
-    p['head'] = tuple(x + K(t, (0, 0), (.05, y * -.5), (.13, y), (.25, y * -.1), (T, 0))
-                      for x, y in zip(a['head'], (-17, -9, 13)))
-    p['jaw'] = a['jaw'] + f(.09, 15)
-    for k, d in (('arm_l', dict(lower=-22, swing=26, elbow=30, flex=-34, curl=-16)),
-                 ('arm_r', dict(lower=-30, swing=-22, elbow=36, flex=-30, curl=-14))):
-        p[k] = dict(a[k], **{c: a[k][c] + f(.095, v) for c, v in d.items()})
-    return p
-
-
-# --- stagger: dead weight on wide feet, body orbits, head lolls late
-def stagger(t, T=1.6):
-    s = lambda k, ph=0: math.sin(2 * math.pi * (k * t / T + ph))
-    o = lambda ph, k2=.0: s(1, -ph) + k2 * s(2, -ph)
-    return dict(
-        hip=(.058 * s(1), .015 + .035 * s(1, .25), -.125 - .018 * s(2, .1)),
-        hipR=(13 + 3 * s(1, .2), 4 * s(1), 6 * s(1, .12)),
-        spine1=(10 + 3 * s(1, .14), 4.5 * o(.05), 4 * o(-.05)),
-        spine2=(12 + 3.5 * s(1, .08), 5.5 * o(.10), 5 * o(.0)),
-        chest=(14 + 4 * s(1, .02), 6 * o(.15), 6 * o(.05)),
-        neck=(13 + 5 * s(1, -.06), 8 * o(.23), 5 * o(.14)),
-        head=(13 + 8 * s(1, -.14), 14 * o(.30, .15), 9 * o(.22)),
-        jaw=11 + 4 * s(1, -.2),
-        arm_l=ARM(lower=80 - 6 * o(.18), swing=50 + 11 * s(1, -.02), cross=-10, twist=0, elbow=13 + 6 * o(.26), pron=22,
-                  flex=10 + 13 * o(.34), curl=20 + 6 * o(.4), clav=(-9, 14 + 3 * o(.1))),
-        arm_r=ARM(lower=80 + 6 * o(.18), swing=48 + 12 * s(1, -.08), cross=-12, twist=0, elbow=15 - 6 * o(.28), pron=22,
-                  flex=10 - 13 * o(.36), curl=20 - 6 * o(.4), clav=(-10, 14 - 3 * o(.1))),
-        foot_l=FOOT(x=.10, y=-.05, yaw=16, knee=2), foot_r=FOOT(x=.105, y=.06, yaw=26, knee=-4))
-
-
-# --- death: jolt, knees give way, drops onto them, topples onto chest and settles
-def death(t, T=1.2):
-    a = idle(0)
-    A = lambda k, c: a[k][c]
-    G = (0, -1, 0)
-    pw = K(t, (0, 0), (.3, 1), (.62, 1), (.85, 0))
-    leg = lambda x, y0, y1, yk, yaw, kn: FOOT(
-        x=x, yaw=K(t, (0, yaw), (.9, yaw * .8)),
-        y=K(t, (0, y0), (.18, y0), (.48, yk), (.62, yk), (.90, y1)),
-        z=K(t, (0, 0), (.18, 0), (.48, .05), (.62, .05), (.90, .075)),
-        pitch=K(t, (0, 0), (.18, 12), (.48, 82), (.62, 96), (.90, 156)),
-        toe=K(t, (0, 0), (.2, 10), (.45, 34), (.62, 24), (.82, 0)), knee=K(t, (0, 6), (.5, 8), (.88, kn)), polew=G, pw=pw)
-    return dict(
-        hip=K(t, (0, a['hip']), (.10, (-.01, .07, -.08)), (.28, (.0, .06, -.24)), (.48, (.01, .02, -.535)),
-              (.58, (.015, -.03, -.54)), (.84, (.03, -.16, -.845)), (.94, (.03, -.17, -.830)), (T, (.03, -.17, -.845))),
-        hipR=K(t, (0, a['hipR']), (.10, (-4, -3, -8)), (.30, (6, 0, -4)), (.50, (14, 2, 2)), (.60, (28, 3, 4)),
-               (.84, (86, 5, 9)), (.94, (83, 5, 9)), (T, (86, 5, 9))),
-        spine1=K(t, (0, a['spine1']), (.10, (-4, -2, -4)), (.34, (10, 2, 0)), (.55, (22, 3, 0)), (.86, (4, 2, 2)),
-                 (T, (3, 2, 2))),
-        spine2=K(t, (0, a['spine2']), (.10, (-6, -3, -6)), (.36, (13, 3, 0)), (.57, (24, 4, 0)), (.86, (2, 3, 3)),
-                 (T, (1, 3, 3))),
-        chest=K(t, (0, a['chest']), (.11, (-8, -5, -8)), (.38, (15, 4, 0)), (.58, (24, 5, 2)), (.86, (-4, 3, 3)),
-                (.95, (0, 3, 3)), (T, (-1, 3, 3))),
-        neck=K(t, (0, a['neck']), (.09, (12, -4, 4)), (.22, (-8, 4, 0)), (.42, (6, 6, 0)), (.60, (24, 8, 4)),
-               (.84, (-14, 6, 16)), (.95, (-6, 6, 18)), (T, (-8, 6, 18))),
-        head=K(t, (0, a['head']), (.07, (-14, 2, -2)), (.15, (-38, -8, 8)), (.40, (-4, 8, 0)), (.60, (22, 12, 6)),
-               (.84, (-22, 10, 34)), (.96, (-8, 10, 42)), (T, (-12, 10, 42))),
-        jaw=K(t, (0, a['jaw']), (.12, 22), (.5, 12), (T, 14)),
-        arm_l=ARM(
-            lower=K(t, (0, A('arm_l', 'lower')), (.13, 48), (.45, 76), (.62, 62), (.86, -18), (T, -22)),
-            swing=K(t, (0, A('arm_l', 'swing')), (.13, 50), (.42, 30), (.62, 62), (.86, 6), (T, 4)),
-            cross=K(t, (0, 3), (.6, 0), (.86, 0)), twist=K(t, (0, A('arm_l', 'twist')), (.6, 8), (.86, 0)),
-            elbow=K(t, (0, A('arm_l', 'elbow')), (.14, 66), (.46, 20), (.62, 40), (.88, 22), (T, 18)),
-            pron=K(t, (0, A('arm_l', 'pron')), (.86, 0)),
-            flex=K(t, (0, A('arm_l', 'flex')), (.16, -28), (.5, 24), (.88, -6), (.98, 4), (T, 2)),
-            curl=K(t, (0, A('arm_l', 'curl')), (.15, 12), (.6, 30), (T, 22)),
-            clav=K(t, (0, A('arm_l', 'clav')), (.6, (0, 8)), (.86, (20, 0)))),
-        arm_r=ARM(
-            lower=K(t, (0, A('arm_r', 'lower')), (.13, 42), (.45, 78), (.62, 70), (.86, 58), (T, 60)),
-            swing=K(t, (0, A('arm_r', 'swing')), (.13, 4), (.42, 22), (.62, 34), (.86, 2), (T, 0)),
-            cross=K(t, (0, 0), (.86, 0)), twist=K(t, (0, A('arm_r', 'twist')), (.6, 8), (.86, 0)),
-            elbow=K(t, (0, A('arm_r', 'elbow')), (.14, 62), (.46, 18), (.62, 34), (.88, 16), (T, 14)),
-            pron=K(t, (0, A('arm_r', 'pron')), (.86, 0)),
-            flex=K(t, (0, A('arm_r', 'flex')), (.16, -26), (.5, 22), (.88, -4), (T, 2)),
-            curl=K(t, (0, A('arm_r', 'curl')), (.15, 12), (.6, 30), (T, 26)),
-            clav=K(t, (0, A('arm_r', 'clav')), (.6, (0, 8)), (.86, (0, 0)))),
-        foot_l=leg(.05, -.07, .965, .30, 12, 25), foot_r=leg(.10, .085, .97, .36, 20, 60))
-
-
-CLIPS = [('idle', idle, 75), ('run', run, 24), ('attack', attack, 27), ('hit', hit, 11),
-         ('stagger', stagger, 48), ('death', death, 36)]
-
-# ------------------------------------------------------------------ bake
-for pb in rig.pose.bones:
-    pb.rotation_mode = 'QUATERNION'
-rig.animation_data_create()
-
-
-def apply(L, off):
-    for n in ORDER:
-        B = REST[n]
-        rig.pose.bones[n].rotation_quaternion = (B.transposed() @ L[n] @ B).to_quaternion()
-    rig.pose.bones['hips'].location = REST['hips'].transposed() @ off
-
-
-def skinned():
-    dg = bpy.context.evaluated_depsgraph_get()
-    me = body.evaluated_get(dg).data
-    a = np.empty(len(me.vertices) * 3)
-    me.vertices.foreach_get('co', a)
-    return a.reshape(-1, 3)
-
-
-for name, fn, N in CLIPS:
-    act = bpy.data.actions.new(name)
-    act.use_fake_user = True
-    rig.animation_data.action = act
-    poses = [solve(fn(f / FPS)) for f in range(N + 1)]
-    lows = []
-    for f, (L, off) in enumerate(poses):
-        apply(L, off)
-        bpy.context.view_layer.update()
-        lows.append(skinned()[:, 2].min())
-    if name == 'death':     # rest the body on the floor: smoothed per-frame lift where anything sinks
-        lift = np.maximum(0, -np.array(lows) - .004)
-        pad = np.pad(lift, 2, 'edge')
-        lift = np.maximum(lift, np.convolve(pad, [.1, .2, .4, .2, .1], 'valid'))
-        poses = [(L, off + Vector((0, 0, float(l)))) for (L, off), l in zip(poses, lift)]
-        print('death lift', np.round(lift, 3))
-    print(f'{name:8s} lowest point per frame min {min(lows):+.3f} max {max(lows):+.3f}')
-    prev = {}
-    for f, (L, off) in enumerate(poses):
-        apply(L, off)
-        rig.pose.bones['hips'].keyframe_insert('location', frame=f)
-        for pb in rig.pose.bones:
-            q = pb.rotation_quaternion.copy()
-            if pb.name in prev and q.dot(prev[pb.name]) < 0:
-                q.negate()
-                pb.rotation_quaternion = q
-            prev[pb.name] = q
-            pb.keyframe_insert('rotation_quaternion', frame=f)
-rig.animation_data.action = None
-for pb in rig.pose.bones:
-    pb.matrix_basis = Matrix()
-
-# ------------------------------------------------------------------ export
-for im in list(bpy.data.images):
-    if im.users == 0:
-        bpy.data.images.remove(im)
-os.makedirs(os.path.dirname(OUT), exist_ok=True)
-bpy.ops.export_scene.gltf(
-    filepath=OUT, export_format='GLB', export_yup=True, export_apply=False,
-    export_image_format='JPEG', export_image_quality=88, export_tangents=False,
-    export_animations=True, export_animation_mode='ACTIONS', export_force_sampling=True,
-    export_frame_step=1, export_optimize_animation_size=True, export_def_bones=False,
-    export_influence_nb=4, export_morph=False, export_cameras=False, export_lights=False)
-body.data.calc_loop_triangles()
-print('DONE tris', len(body.data.loop_triangles), 'bones', len(ORDER), 'bytes', os.path.getsize(OUT))
+"""Husk: a starved labourer of the Crucible. Iron collar, shackles, one boot, and an ember where the heart was. See monster.py."""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from monster import *
+
+SPEED = 2.6     # metres a second at normal playback; same as `speed` in src/enemies/defs.js
+SH, EL, WR = (.19, 0, 1.44), (.40, .02, 1.23), (.595, -.01, 1.03)
+BONES = {
+    'hips': (None, (0, .01, .95), (0, .01, 1.06)), 'spine': ('hips', (0, .01, 1.06), (0, .01, 1.24)), 'chest': ('spine', (0, .01, 1.24), (0, .015, 1.47)),
+    'neck': ('chest', (0, .015, 1.47), (0, -.01, 1.62)), 'head': ('neck', (0, -.01, 1.62), (0, -.01, 1.84)), 'jaw': ('head', (0, -.02, 1.65), (0, -.11, 1.59)),
+    'clavicle_l': ('chest', (.03, 0, 1.45), SH), 'upperarm_l': ('clavicle_l', SH, EL), 'forearm_l': ('upperarm_l', EL, WR), 'hand_l': ('forearm_l', WR, (.66, -.02, .96)), 'fingers_l': ('hand_l', (.66, -.02, .96), (.71, -.03, .885)),
+    'thigh_l': ('hips', (.095, 0, .92), (.11, -.02, .5)), 'shin_l': ('thigh_l', (.11, -.02, .5), (.115, .03, .085)), 'foot_l': ('shin_l', (.115, .03, .085), (.125, -.1, .025)), 'toe_l': ('foot_l', (.125, -.1, .025), (.13, -.18, .02)),
+}
+
+
+def sculpt():
+    s = Sculpt((-.8, -.3, -.02), (.8, .24, 1.9), .004)
+    # Trunk: hollow belly, barrel of ribs, shoulder blades, a spine that shows
+    s.ell((0, .015, .95), (.14, .095, .1)); s.cone((0, .015, 1.0), (0, .015, 1.2), .092, .1, .04, flat=((0, 1, 0), .68))
+    s.ell((0, .012, 1.31), (.15, .112, .18), k=.05); s.ell((0, .005, 1.41), (.165, .088, .07), k=.04)
+    s.cone((.02, -.055, 1.445), (.18, -.012, 1.462), .013, .017, .02, both=True); s.ell((.198, .005, 1.425), (.05, .052, .062), k=.03, both=True)
+    s.ell((.075, -.07, 1.385), (.07, .026, .042), (0, 12, 0), .03, both=True); s.ell((.088, .092, 1.36), (.05, .02, .082), (0, 12, 0), .025, both=True)
+    for i in range(12): s.ell((0, .088 + .022 * math.sin(i / 11 * 3.1) + (.012 if i > 8 else 0), 1.0 + i * .041), (.011, .014, .014), k=.018)
+    # The hole in its side, the ember, and the ribs left across it
+    s.ell((.088, -.1, 1.25), (.07, .075, .085), k=.012, mat='gore', cut=True); s.ell((.062, -.035, 1.255), (.045, .035, .05), k=.012, mat='ember')
+    for z in (1.19, 1.228, 1.266, 1.304): s.path([(.158, -.02, z + .022), (.142, -.075, z + .006), (.09, -.112, z - .006), (.02, -.112, z + .004)], (.0085, .008, .0075, .009), .008, 'bone')
+    # Neck and head
+    s.cone((0, .02, 1.44), (0, -.012, 1.62), .046, .043, .03); s.cone((.018, -.05, 1.455), (.05, .002, 1.625), .011, .012, .014, both=True); s.cone((0, -.05, 1.52), (0, -.052, 1.57), .014, .012, .016)
+    s.ell((0, .006, 1.738), (.071, .097, .078)); s.ell((.052, -.03, 1.735), (.02, .05, .035), k=.02, both=True, mat='skin'); s.ell((0, -.055, 1.69), (.056, .058, .07), k=.03); s.ell((0, -.082, 1.64), (.036, .04, .026), k=.02)
+    s.cone((.01, -.106, 1.722), (.056, -.082, 1.73), .013, .011, .014, both=True); s.ell((.05, -.075, 1.68), (.019, .034, .012), k=.014, both=True)
+    s.ell((.031, -.116, 1.702), (.0205, .03, .017), (0, -8, 0), .008, 'socket', True, True); s.ell((.0305, -.0895, 1.701), (.0095, .0095, .009), k=0, mat='eye', both=True)
+    s.cone((0, -.112, 1.708), (0, -.122, 1.68), .008, .01, .012); s.ell((0, -.13, 1.669), (.011, .018, .014), k=.006, mat='socket', cut=True)
+    s.ell((.06, -.055, 1.645), (.016, .03, .022), k=.012, mat='gore', both=True, cut=True)       # no cheeks left
+    s.ell((0, -.085, 1.618), (.036, .05, .017), k=.008, mat='gore', cut=True)
+    s.ell((.077, .004, 1.7), (.007, .017, .024), (0, 0, 12), .008); s.ell((-.075, .004, 1.7), (.006, .01, .01), k=.008)
+    s.path([(.054, -.012, 1.664), (.053, -.032, 1.612), (.034, -.088, 1.588), (0, -.112, 1.584)], (.011, .013, .013, .015), .01, 'jaw', True); s.ell((0, -.105, 1.582), (.022, .017, .015), k=.012, mat='jaw')
+    for i in range(9):
+        a = rad(-66 + i * 16.5); x, y = .031 * math.sin(a), -.079 - .036 * math.cos(a); L = .013 + .005 * ((i * 7) % 3)
+        if i != 6: s.cone((x, y, 1.632), (x * .97, y, 1.632 - L), .0052, .003, .002, 'teeth')
+        if i not in (2, 3): s.cone((x, y, 1.592), (x * .97, y, 1.592 + L * .9), .005, .003, .002, 'teethlo')
+    # Arms, too long for the body
+    s.cone(SH, EL, .04, .028, .03, both=True); s.ell((.29, .0, 1.335), (.036, .036, .085), (0, 135, 0), .03, both=True); s.ell((.402, .035, 1.232), (.022, .022, .026), k=.02, both=True)
+    s.cone(EL, WR, .032, .02, .02, both=True); s.ell((.455, .008, 1.176), (.034, .034, .075), (0, 135, 0), .025, both=True); s.cone((.42, -.012, 1.21), (.585, -.026, 1.042), .012, .009, .012, both=True)
+    d, n = A(.68, -.04, -.73), (.73, 0, .68); h = A(.655, -.018, .966)
+    s.cone(WR, h, .021, .036, .02, both=True, flat=(n, .52)); s.path([(.605, -.03, 1.015), (.628, -.068, .985), (.655, -.09, .95), (.668, -.092, .92)], (.012, .012, .0105, .008), .012, both=True); s.cone((.668, -.092, .92), (.675, -.088, .895), .007, .002, .003, 'nail', True)
+    for i, (o, L) in enumerate(((-.043, .088), (-.0145, .1), (.0145, .096), (.043, .078))):
+        b = h + A(0, o, 0) - A(*n) * .002; f = A(0, o * .42, 0); m, e = b + d * L * .5 + f * .5 + A(*n) * .008, b + d * L * .92 + f - A(*n) * .014
+        s.path([b - d * .02, b + d * .012, m, e], (.011, .0115, .0098, .0075), .01, both=True); s.cone(e, e + d * .022 - A(*n) * .012, .0068, .002, .003, 'nail', True)
+    # Legs
+    s.cone((.09, .005, .9), (.11, -.015, .5), .07, .043, .04, both=True); s.ell((.11, -.036, .5), (.032, .026, .038), k=.02, both=True)
+    s.cone((.11, -.012, .5), (.115, .03, .1), .04, .026, .02, both=True); s.ell((.114, .03, .37), (.038, .04, .1), k=.03, both=True)
+    s.path([(.115, .058, .036), (.118, -.02, .05), (.124, -.1, .032)], (.03, .034, .034), .02, flat=((0, 0, 1), .85))
+    for i in range(5): s.cone((.095 + i * .0165, -.1 - .008 * (2 - abs(i - 1)), .024), (.09 + i * .0195, -.172 + abs(i - 1) * .009 + i * .004, .013), .0125, .0095 if i else .0125, .008)
+    # What is left of its clothes: trousers torn below one knee, a boot on the other foot
+    s.ell((0, .015, .95), (.15, .105, .085), k=.02, mat='cloth'); s.cone((.09, .008, .92), (.111, -.015, .52), .082, .06, .02, 'cloth', True); s.ell((0, .012, 1.0), (.137, .1, .035), k=.01, mat='cloth')
+    s.cone((-.111, -.015, .52), (-.115, .025, .22), .058, .05, .02, 'cloth')
+    for i, L in enumerate((.12, .05, .16, .08, .03, .13, .06)):
+        a = i / 7 * 6.283; c = A(.111 + .046 * math.sin(a), -.008 + .046 * math.cos(a), .52); s.cone(c, c - A(-.004 * math.sin(a), 0, L), .017, .006, .014, 'cloth')
+    s.cone((-.115, .022, .27), (-.115, .034, .09), .05, .043, .008, 'boot'); s.path([(-.115, .062, .05), (-.118, -.02, .064), (-.125, -.1, .046), (-.13, -.158, .04)], (.045, .045, .046, .038), .015, 'boot'); s.ring((-.115, .023, .262), (0, .06, -1), .05, .007, .004, 'boot', high=2)
+    s.path([(-.115, .07, .012), (-.12, -.03, .012), (-.127, -.11, .012), (-.13, -.165, .014)], (.047, .044, .049, .04), .003, 'sole', flat=((0, 0, 1), .3))
+    # Irons
+    s.ring((0, .004, 1.522), (0, -.22, 1), .068, .0085, .002, 'iron', high=2.6); s.ell((0, -.074, 1.512), (.014, .012, .016), k=.004, mat='iron')
+    for i in range(4): s.ring((0, -.09 - .004 * i, 1.49 - i * .025), (1, 0, 0) if i % 2 else (0, 1, .1), .0125, .0048, .001, 'chain')
+    c = A(*EL) + (A(*WR) - A(*EL)) * .84; s.ring(c, A(*WR) - A(*EL), .03, .0075, .002, 'shackle', True, 2.6); s.ell(c + A(.022, 0, .03), (.01, .012, .01), k=.003, mat='shackle', both=True)
+    return s
+
+
+def bare(is_): return is_('skin', 'jaw')
+
+def relief(P, N, is_):
+    x, y, z = P.T; skin, cloth = bare(is_), is_('cloth'); d = np.zeros(len(P), np.float32)
+    big = noise(P, 13, 1, 3) - .5; fine = noise(P * (1, 1, .6), 95, 2, 2) - .5
+    trunk = ss(z, 1.12, 1.17) * (1 - ss(z, 1.38, 1.43)) * (1 - ss(np.abs(x), .155, .19)) * (.35 + .65 * ss(np.abs(N[:, 0]) + np.abs(N[:, 1]), .3, .9))
+    ribs = np.sin((z + np.abs(x) * .32 - y * .25) * 2 * np.pi / .039)
+    vein = np.clip(1 - np.abs(noise(P + big[:, None] * .02, 24, 5, 2) - .5) * 22, 0, 1) * ss(noise(P, 6, 9), .45, .6)
+    rot = ss(noise(P, 17, 7, 3), .59, .66)
+    d += skin * (big * .007 + fine * .0016 + trunk * ribs * .0042 + vein * .0013 - rot * .0035 * (.6 + cells(P, 130, 3)[0]))
+    fold = 1 - np.abs(noise(P * (1, 1, .35) + big[:, None] * .03, 22, 11, 2) * 2 - 1)
+    d += cloth * ((fold - .7) * .014 + fine * .001 + .003 * np.exp(-((z - 1.012) / .012) ** 2))
+    d += is_('boot') * ((noise(P, 30, 12, 2) - .5) * .006) + is_('iron', 'chain', 'shackle') * (noise(P, 120, 13, 2) - .5) * .002 + is_('gore', 'ember') * (noise(P, 60, 14, 2) - .5) * .008
+    return d
+
+
+def paint(P, N, hollow, is_):
+    x, y, z = P.T; big, mid, fine = noise(P, 7, 21, 3), noise(P, 26, 22, 3), noise(P, 130, 23, 2); C = np.zeros((len(P), 3), np.float32) + A(.2, .16, .12); G = np.zeros_like(C)
+    def on(mask, color, t=1): C[mask] = lerp(C[mask], np.asarray(color, np.float32) if np.ndim(color) == 1 else color[mask], (np.broadcast_to(t, len(P))[mask] if np.ndim(t) else t))
+    skin = bare(is_); c = lerp(A(.15, .125, .085), A(.29, .25, .175), ss(big, .35, .65)); c = lerp(c, A(.085, .08, .06), ss(mid, .48, .68) * .75); c = lerp(c, A(.17, .062, .045), ss(noise(P, 10, 24, 3), .56, .72) * .6); c = c * (.75 + .5 * fine)[:, None]
+    c = lerp(c, A(.075, .06, .055), np.clip(ss(np.abs(x), .5, .68) + 1 - ss(z, .05, .3), 0, 1) * .75)         # hands and feet are black with soot
+    c = lerp(c, A(.13, .085, .1), np.clip(1 - np.abs(noise(P + (noise(P, 13, 1, 3) - .5)[:, None] * .02, 24, 5, 2) - .5) * 18, 0, 1) * ss(noise(P, 6, 9), .42, .6) * .6)
+    c = lerp(c, A(.085, .014, .01), ss(noise(P, 17, 7, 3), .59, .65) * .9); c = lerp(c, A(.04, .034, .03), ss(noise(P * (1, 1, .3), 15, 27, 3), .52, .7) * .7)      # soot that ran down
+    mouth = np.exp(-(((P - A(0, -.12, 1.6)) / (.05, .06, .045)) ** 2).sum(1)); c = lerp(c, A(.09, .008, .006), np.clip(mouth * 1.6 * (mid + .2), 0, .9)); bib = (1 - ss(np.abs(x), .03, .09)) * ss(z, 1.2, 1.45) * (y < 0) * ss(mid, .42, .6); c = lerp(c, A(.13, .012, .008), bib * .8)
+    on(skin, c); on(skin, A(.04, .025, .02), np.clip(hollow, 0, 1) * .75); on(skin, A(.42, .36, .27), np.clip(-hollow, 0, 1) * .2)
+    cl = lerp(A(.1, .085, .07), A(.16, .125, .09), ss(mid, .35, .65)); cl = lerp(cl, A(.045, .035, .03), ss(big, .45, .7) * .8); cl = lerp(cl, A(.05, .035, .03), np.exp(-((z - 1.012) / .012) ** 2)); on(is_('cloth'), cl); on(is_('cloth'), A(.02, .016, .014), np.clip(hollow, 0, 1) * .6); on(is_('cloth'), A(.26, .22, .17), np.clip(-hollow, 0, 1) * .4)
+    on(is_('boot'), lerp(A(.055, .035, .024), A(.12, .075, .045), ss(mid, .4, .7))); on(is_('boot'), A(.22, .16, .11), np.clip(-hollow, 0, 1) * .5); on(is_('sole'), A(.02, .018, .016))
+    iron = is_('iron', 'chain', 'shackle'); on(iron, lerp(A(.075, .072, .07), A(.2, .075, .028), ss(mid, .45, .62))); on(iron, A(.36, .34, .32), np.clip(-hollow, 0, 1) * .5)
+    on(is_('bone'), lerp(A(.5, .4, .26), A(.3, .13, .07), ss(mid, .4, .7))); on(is_('teeth', 'teethlo'), lerp(A(.46, .37, .2), A(.2, .1, .05), ss(mid, .4, .75))); on(is_('nail'), A(.045, .035, .03))
+    on(is_('gore'), lerp(A(.16, .012, .008), A(.05, .005, .005), ss(mid, .4, .6))); on(is_('socket'), A(.012, .006, .005)); pit = np.exp(-(((np.abs(P) * (1, 0, 0) + P * (0, 1, 1) - A(.031, -.11, 1.703)) / .026) ** 2).sum(1)); on(skin, A(.03, .016, .013), np.clip(pit * 1.5, 0, .9)); on(is_('ember'), A(.06, .02, .012)); on(is_('eye'), A(.5, .3, .12))
+    a, b = cells(P, 55, 31); crack = 1 - ss(b - a, .04, .3); near = np.exp(-(((P - A(.085, -.1, 1.25)) / (.1, .09, .11)) ** 2).sum(1))
+    e = is_('ember'); G[e] = (A(1, .3, .035) * (.25 + crack * .9)[:, None])[e]; g = is_('gore') & (z < 1.45); G[g] = (A(.5, .09, .008) * (near * .55)[:, None])[g]
+    vein = np.clip(1 - np.abs(noise(P, 19, 33, 3) - .5) * 26, 0, 1) * np.clip(near * 1.7 - .55, 0, 1); G += (skin * vein)[:, None] * A(.9, .2, .02)
+    G[is_('eye')] = A(1, .42, .06)
+    return C, G
+
+
+# ---------------------------------------------------------------- moves
+def add(p, **k): return {**p, **k}
+def feet(l, r, wide=.0, out=8):
+    f = lambda q, o: (wide, -q[0], q[1], q[2], o, q[3], 0); return dict(foot_l=f(l, out), foot_r=f(r, out + 6))
+
+STAND = dict(move=(0, .02, -.07), hips=(8, 3, 6), spine=(12, -3, 4), chest=(12, 2, 4), neck=(-6, 4, 0), head=(-8, 12, -6), jaw=(12, 0, 0), foot_l=(.02, -.14, 0, 0, 10, 0, 4), foot_r=(.03, .12, 0, 14, 16, 0, 0),
+             hand_l=((.1, .2, -.46), (.5, -.7, -.3), (0, 0, 0)), hand_r=((.09, .06, -.53), (.5, -.8, 0), (0, 0, 0)), fingers_l=(12, 0, 0), fingers_r=(18, 0, 0))
+
+def loop_idle(t, T=3):
+    x = t / T; b = W(x * 2); s = W(x, .2)
+    return add(STAND, move=(.025 * s, .02, -.075 + .008 * b), hips=(8, 3 + 2.5 * s, 6), spine=(12 + 1.5 * b, -3 - 3 * s, 4), chest=(12 + 2 * b, 2 - 2 * s, 4 + 3 * W(x, .4)), neck=(-6, 4 + 3 * s, 0), head=(K(t, (0, -8), (1.1, -4), (1.25, -16), (1.4, -6), (3, -8)), 12 + 5 * W(x, .3), K(t, (0, -6), (1.1, -8), (1.25, 10), (1.9, 12), (2.2, -4), (3, -6))), jaw=(12 + 5 * W(x * 2, .2), 0, 0),
+               hand_l=((.1, .2 + .02 * s, -.46 + .01 * b), (.5, -.7, -.3), (0, 0, 0)), hand_r=((.09 + .02 * s, .06, -.53), (.5, -.8, 0), (0, 0, 0)))
+
+def loop_run(t, T=.8):      # hobbles: one good leg, one that drags
+    x = t / T; l, r = plant(x, SPEED * T * .4, .4, .17, 45), plant(x + .55, SPEED * T * .47, .47, .055, 30, -4); s = W(x, .2)
+    return add(feet(l, r, .015), move=(.035 * s, -.02 + .025 * W(x * 2, .1), -.105 - .03 * W(x, .7) - .018 * W(x * 2, .42)), hips=(11 + 3 * W(x * 2, .1), 5 * s, -10 * W(x, .02)), spine=(11 + 3 * W(x * 2, .2), -7 * W(x, .25), 9 * W(x, .05)), chest=(12, -5 * W(x, .3), 9 * W(x, .1) + 6),
+               neck=(-8 + 3 * W(x * 2, .3), 5 * W(x, .4), 0), head=(-13 + 5 * W(x * 2, .35), 13 + 6 * W(x, .45), -8), jaw=(15 + 8 * W(x * 2, .4), 0, 0),
+               hand_l=((.06, .43 + .05 * W(x, .55), -.16 + .05 * W(x * 2, .3)), (.7, -.3, -.6), (-18, 0, 0)), hand_r=((.13 + .03 * W(x, .1), .02 + .15 * W(x, .12), -.52), (.5, -.8, 0), (8 * W(x, .25), 0, 0)), clavicle_l=(0, -5, 6), fingers_l=(-4 + 10 * W(x * 2), 0, 0), fingers_r=(20, 0, 0))
+
+def loop_run2(t, T=.72):    # arms out, falling forward from step to step
+    x = t / T; l, r = plant(x, SPEED * T * .42, .42, .13, 45), plant(x + .5, SPEED * T * .42, .42, .13, 45); s = W(x, .2)
+    return add(feet(l, r, .03, 14), move=(.03 * s, -.05, -.1 - .025 * W(x * 2, .4)), hips=(14, 6 * s, -9 * W(x, 0)), spine=(8, -8 * W(x, .22), 6 * W(x, .05)), chest=(8 + 3 * W(x * 2, .2), -7 * W(x, .28), 7 * W(x, .1)), neck=(-4, 6 * W(x, .4), 0), head=(-10 + 5 * W(x * 2, .3), -10 + 9 * W(x, .45), 6), jaw=(20 + 7 * W(x * 2, .3), 0, 0),
+               hand_l=((-.02, .51 + .03 * W(x, .5), .0 + .06 * W(x, .3)), (.8, -.2, -.6), (-22, 0, 0)), hand_r=((.0, .47 + .04 * W(x, 0), -.1 + .06 * W(x, .8)), (.8, -.2, -.6), (-28, 0, 0)), clavicle_l=(0, -8, 10), clavicle_r=(0, 8, -8), fingers_l=(-8 + 12 * W(x, .1), 0, 0), fingers_r=(-2 + 12 * W(x, .6), 0, 0))
+
+def loop_run3(t, T=.66):    # bent double, arms swinging like dead weight
+    x = t / T; l, r = plant(x, SPEED * T * .43, .43, .12, 50), plant(x + .5, SPEED * T * .43, .43, .12, 50); s = W(x, .2)
+    return add(feet(l, r, .05, 18), move=(.02 * s, .03, -.17 - .025 * W(x * 2, .4)), hips=(24 + 3 * W(x * 2, .1), 4 * s, -12 * W(x, 0)), spine=(20, -5 * s, 8 * W(x, .05)), chest=(16 + 4 * W(x * 2, .25), -4 * s, 12 * W(x, .1)), neck=(-22, 0, -4 * W(x, .1)), head=(-26 + 5 * W(x * 2, .35), 7 * W(x, .4), -6 * W(x, .1)), jaw=(10 + 8 * W(x * 2, .5), 0, 0),
+               hand_l=((.08, .1 - .24 * W(x, .08), -.5 + .05 * W(x * 2, .1)), (.6, -.7, 0), (10 * W(x, .2), 0, 0)), hand_r=((.08, .1 + .24 * W(x, .08), -.5 + .05 * W(x * 2, .1)), (.6, -.7, 0), (-10 * W(x, .2), 0, 0)), fingers_l=(22, 0, 0), fingers_r=(22, 0, 0))
+
+LUNGE = dict(foot_l=(.02, -.34, 0, 0, 6, 0, 0), foot_r=(.02, .3, 0, 42, 12, 0, 0))
+def attack(t):      # grabs with both hands; lands at 0.38 s
+    back = add(STAND, move=(0, .06, -.1), hips=(-2, 0, 8), spine=(-2, 0, 8), chest=(-6, 0, 8), neck=(4, 0, 0), head=(-14, 6, -14), jaw=(26, 0, 0), hand_l=((.22, .1, .26), (.8, -.3, -.2), (-30, 0, 0)), hand_r=((.24, .06, .2), (.8, -.3, -.2), (-30, 0, 0)), fingers_l=(-18, 0, 0), fingers_r=(-18, 0, 0))
+    grab = add(STAND, **LUNGE, move=(0, -.2, -.17), hips=(20, 0, -4), spine=(16, 0, -4), chest=(20, 0, -4), neck=(-14, 0, 0), head=(-24, 0, 8), jaw=(4, 0, 0), hand_l=((-.08, .5, -.2), (.8, -.2, -.5), (18, 0, 0)), hand_r=((-.06, .48, -.26), (.8, -.2, -.5), (18, 0, 0)), fingers_l=(36, 0, 0), fingers_r=(36, 0, 0))
+    pull = add(grab, move=(0, -.12, -.17), hand_l=((.04, .3, -.42), (.8, -.5, -.2), (20, 0, 0)), hand_r=((.04, .24, -.44), (.8, -.5, -.2), (20, 0, 0)), jaw=(18, 0, 0), head=(-10, 8, -6))
+    return keyed(t, (0, STAND), (.22, back), (.26, back), (.38, grab), (.45, grab), (.62, pull), (.9, STAND))
+
+def attack2(t):     # one long swing from the side; lands at 0.38 s
+    back = add(STAND, move=(-.03, .05, -.1), hips=(4, -4, -18), spine=(4, -4, -16), chest=(2, -6, -18), neck=(0, 4, 14), head=(-10, -10, 26), jaw=(22, 0, 0), hand_r=((.4, -.22, .16), (.5, -.8, .2), (-34, 0, 0)), hand_l=((.1, .34, -.3), (.6, -.5, -.5), (0, 0, 0)), fingers_r=(-14, 0, 0))
+    hit_ = add(STAND, foot_l=(.02, .26, 0, 40, 8, 0, 0), foot_r=(.02, -.32, 0, 0, 8, 0, 0), move=(.02, -.2, -.17), hips=(16, 4, 20), spine=(14, 4, 18), chest=(14, 6, 18), neck=(-8, 0, -14), head=(-14, 6, -24), jaw=(8, 0, 0), hand_r=((-.16, .5, -.18), (.9, -.1, .1), (22, 0, 0)), hand_l=((.16, -.16, -.44), (.5, -.8, 0), (0, 0, 0)), fingers_r=(12, 0, 0))
+    past = add(hit_, move=(.04, -.16, -.17), hips=(16, 6, 28), chest=(18, 8, 28), hand_r=((-.3, .24, -.36), (.8, .3, .2), (24, 0, 0)))
+    return keyed(t, (0, STAND), (.22, back), (.27, back), (.38, hit_), (.5, past), (.58, past), (.9, STAND))
+
+def hit(t):
+    o = add(STAND, move=(.02, .09, -.1), hips=(-6, 4, 12), spine=(-8, 4, 14), chest=(-12, 5, 16), neck=(14, 0, 0), head=(16, 14, -4), jaw=(26, 0, 0), hand_l=((.24, .22, -.34), (.6, -.6, -.4), (-20, 0, 0)), hand_r=((.24, .16, -.42), (.6, -.6, -.4), (-20, 0, 0)))
+    return keyed(t, (0, STAND), (.08, o), (.13, o), (.37, STAND))
+
+def hit2(t):
+    o = add(STAND, move=(-.03, .04, -.16), hips=(18, -6, -14), spine=(20, -6, -12), chest=(20, -6, -12), neck=(10, 0, 0), head=(20, -12, 0), jaw=(22, 0, 0), hand_l=((.0, .24, -.3), (.6, -.6, -.4), (10, 0, 0)), hand_r=((.05, .24, -.34), (.6, -.6, -.4), (10, 0, 0)))
+    return keyed(t, (0, STAND), (.08, o), (.14, o), (.37, STAND))
+
+def loop_stagger(t, T=1.6):     # out on its feet
+    x = t / T; s, b = W(x), W(x * 2, .1)
+    return dict(move=(.05 * s, .03, -.2 + .012 * b), hips=(16 + 2 * b, 6 * s, 0), spine=(20 + 2 * b, 5 * W(x, .08), 3 * s), chest=(20 + 3 * b, 5 * W(x, .12), 3 * s), neck=(20, 6 * W(x, .2), 0), head=(18 + 4 * b, 12 * W(x, .25), 0), jaw=(24, 0, 0), foot_l=(.08, -.1, 0, 0, 16, 0, -6), foot_r=(.08, .1, 0, 12, 20, 0, -8),
+                hand_l=((.05 + .05 * s, .1 + .04 * W(x, .3), -.53), (.4, -.8, 0), (0, 0, 0)), hand_r=((.05 - .05 * s, .06 - .04 * W(x, .3), -.53), (.4, -.8, 0), (0, 0, 0)), fingers_l=(16, 0, 0), fingers_r=(16, 0, 0))
+
+def death(t):       # thrown onto its back
+    a = add(STAND, move=(0, .16, -.1), hips=(-16, 4, 6), spine=(-14, 3, 6), chest=(-16, 0, 6), neck=(10, 0, 0), head=(22, 8, 0), jaw=(28, 0, 0), hand_l=((.3, .34, .1), (.6, -.5, -.6), (-20, 0, 0)), hand_r=((.34, .28, .0), (.6, -.5, -.6), (-20, 0, 0)))
+    b = add(a, move=(.02, .42, -.42), hips=(-48, 5, 8), foot_l=(.04, -.3, .16, -26, 10, 0, 0), foot_r=(.05, .1, 0, -4, 20, 0, 0), hand_l=((.42, .3, .2), (.6, -.5, -.6), (-20, 0, 0)), hand_r=((.42, .3, .1), (.6, -.5, -.6), (-20, 0, 0)))
+    c = dict(move=(.03, .6, -.82), hips=(-86, 4, 8), spine=(-2, 2, 2), chest=(-2, 0, 0), neck=(-8, 0, 0), head=(-14, 0, 22), jaw=(26, 0, 0), foot_l=(.08, .02, .16, -58, 24, 0, 6), foot_r=(.08, .26, .02, -8, 26, 0, 16), hand_l=((.46, .06, -.02), (.3, -.2, .4), (0, 0, 0)), hand_r=((.4, -.26, -.02), (.3, -.2, .4), (0, 0, 0)), fingers_l=(24, 0, 0), fingers_r=(24, 0, 0))
+    up = add(c, move=(.03, .62, -.79), hand_l=((.45, .06, .08), (.3, -.2, .4), (0, 0, 0)), hand_r=((.39, -.26, .08), (.3, -.2, .4), (0, 0, 0)), head=(-4, 0, 10), foot_l=(.08, 0, .2, -58, 24, 0, 6))
+    return keyed(t, (0, STAND), (.12, a), (.32, b), (.56, c), (.68, up), (.82, c), (1.2, c))
+
+def death2(t):      # knees give way, then onto its face
+    a = add(STAND, move=(0, -.02, -.2), hips=(16, 0, 0), spine=(24, 4, 0), chest=(24, 4, 0), neck=(12, 0, 0), head=(16, 10, 0), jaw=(24, 0, 0), hand_l=((-.05, .2, -.24), (.8, -.4, -.3), (20, 0, 0)), hand_r=((-.02, .2, -.28), (.8, -.4, -.3), (20, 0, 0)))
+    k = add(a, move=(.0, -.12, -.5), hips=(6, 3, -4), spine=(14, 4, -4), chest=(10, 4, -4), head=(-4, 16, 10), foot_l=(.04, .32, .02, 72, 8, 0, 0), foot_r=(.05, .36, .02, 76, 14, 0, 0), hand_l=((.12, .06, -.5), (.6, -.7, 0), (0, 0, 0)), hand_r=((.1, .04, -.5), (.6, -.7, 0), (0, 0, 0)))
+    f = dict(move=(.02, -.3, -.82), hips=(84, 0, -4), spine=(4, 0, -4), chest=(2, 0, 0), neck=(-6, 0, 10), head=(-4, 0, 46), jaw=(18, 0, 0), foot_l=(.06, .56, .0, 112, 10, 0, 0), foot_r=(.08, .5, .0, 108, 26, 0, 14), hand_l=((.26, .36, -.03), (.8, -.3, .4), (0, 0, 0)), hand_r=((.3, -.4, -.03), (.6, .2, .5), (0, 0, 0)), fingers_l=(8, 0, 0), fingers_r=(20, 0, 0))
+    up = add(f, move=(.02, -.3, -.78), hips=(80, 0, -4))
+    return keyed(t, (0, STAND), (.16, a), (.42, k), (.56, k), (.86, f), (.94, up), (1.04, f), (1.3, f))
+
+def death3(t):      # spun around and down on its side
+    a = add(STAND, move=(-.04, .08, -.12), hips=(0, -8, -34), spine=(4, -8, -20), chest=(0, -10, -20), neck=(0, -10, 0), head=(4, -18, 10), jaw=(28, 0, 0), hand_l=((.34, .3, -.02), (.6, -.5, -.6), (0, 0, 0)), hand_r=((.4, -.2, -.1), (.6, -.5, -.6), (0, 0, 0)), foot_r=(.06, .2, 0, 20, 30, 0, 0))
+    b = add(a, move=(-.2, .2, -.42), hips=(14, -40, -80), spine=(8, -10, -10), chest=(6, -8, -8), foot_l=(-.06, -.05, .05, 20, -40, 0, 0), foot_r=(.08, .16, .0, 20, 70, 0, 0), hand_l=((.2, .3, .15), (.6, -.5, -.6), (0, 0, 0)), hand_r=((.3, .1, -.36), (.6, -.5, -.6), (0, 0, 0)))
+    c = dict(move=(-.42, .24, -.8), hips=(10, -84, -96), spine=(12, 0, 6), chest=(14, 4, 4), neck=(8, -4, 0), head=(10, -14, 8), jaw=(22, 0, 0), foot_l=(-.36, .1, .1, 30, -84, 0, 0), foot_r=(.28, .3, .03, 40, 84, 0, 0), hand_l=((-.1, .36, -.32), (.4, -.5, .6), (0, 0, 0)), hand_r=((.0, .46, -.1), (.2, -.3, .6), (0, 0, 0)), fingers_l=(22, 0, 0), fingers_r=(22, 0, 0))
+    return keyed(t, (0, STAND), (.16, a), (.42, b), (.66, c), (.74, add(c, move=(-.42, .24, -.77))), (.84, c), (1.2, c))
+
+
+CLIPS = dict(idle=(loop_idle, 3), run=(loop_run, .8), run2=(loop_run2, 22 / 30), run3=(loop_run3, 20 / 30), attack=(attack, .9), attack2=(attack2, .9), hit=(hit, 11 / 30), hit2=(hit2, 11 / 30), stagger=(loop_stagger, 1.6), death=(death, 1.2), death2=(death2, 1.3), death3=(death3, 1.2))
+PLAN = [('run', -55, 8), ('run2', -55, 8), ('run3', -55, 8), ('attack', -55, 8), ('attack2', -40, 8), ('stagger', 0, 4), ('idle', 0, 4), ('hit', -55, 4), ('hit2', -55, 4), ('death', -60, 8), ('death2', -60, 8), ('death3', -30, 8)]
+if __name__ == '__main__':
+    job('husk', BONES, sculpt, relief, paint, 6000, CLIPS, PLAN, dict(fixed=dict(jaw='jaw', teethlo='jaw', teeth='head', eye='head', socket='head', iron='chest', chain='chest', shackle='forearm_l', nail='fingers_l', bone='chest', ember='chest'), thick=dict(chest=1.6, spine=1.3, hips=1.5, thigh=1.2, head=1.3)), 1.9, ('death', 'death2', 'death3'))

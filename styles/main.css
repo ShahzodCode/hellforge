@@ -1,0 +1,60 @@
+/* Base page + title/pause overlay. HUD styles live in hud.css. */
+:root {
+  --health: #2ec5ff;
+  --armor: #6bff3a;
+  --shells: #ffb13b;
+  --cells: #b98cff;
+  --rockets: #ff6f91;
+  --danger: #ff3b2f;
+  --ink: #ffe9d6;
+  --dim: rgba(255, 233, 214, 0.5);
+  --num-font: 'Chakra Petch', 'Rajdhani', 'Segoe UI', sans-serif;
+  --accent: #ff5a1a;
+  --drawer-w: min(580px, 46vw);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0302; color: var(--ink);
+  font-family: 'Rajdhani', 'Segoe UI', sans-serif; user-select: none; }
+#app canvas { display: block; }
+
+/* ---------- Title / pause / end overlay (mode class set by main.js) ---------- */
+#overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(40,8,2,.72), rgba(5,1,0,.94)); transition: background .25s; }
+#overlay.hidden { display: none; }
+/* Title: dark behind the text, clear at the side where the character stands */
+#overlay.title { background: linear-gradient(90deg, rgba(5,1,0,.86), rgba(30,6,2,.74) 58%, rgba(20,5,2,.12) 80%); }
+#overlay.title.hidden { display: none; }
+#overlay.pause { background: radial-gradient(ellipse at center, rgba(20,6,2,.35), rgba(5,1,0,.78)); }
+.panel { text-align: center; max-width: 760px; padding: 32px; transition: transform .38s cubic-bezier(.2,.8,.2,1); }
+/* Settings drawer open: slide the menu into the uncovered part of the screen */
+#overlay.withSettings .panel { transform: translateX(calc(var(--drawer-w) / 2)); }
+.panel h1 { margin: 0; font-size: 84px; letter-spacing: 16px; line-height: .9; color: #ffd8bc;
+  text-shadow: 0 0 30px #ff3a00, 0 0 2px #000; }
+.panel h1 span { display: block; font-size: 26px; letter-spacing: 22px; color: #ff7a3a; margin-top: 8px; }
+.pauseTitle { display: none; margin: 0 0 22px; font: 700 40px var(--num-font); letter-spacing: 18px; padding-left: 18px;
+  color: #ffd8bc; text-shadow: 0 0 22px rgba(255,70,0,.7), 0 1px 2px #000; }
+#overlaySub { font-size: 20px; color: var(--dim); letter-spacing: 2px; white-space: pre-line; margin: 18px 0 22px; }
+.menuButtons { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.loop { margin-top: 30px; font-size: 15px; color: var(--dim); }
+.loop em { font-style: normal; font-weight: 700; }
+.loop .h { color: var(--health); } .loop .o { color: var(--shells); } .loop .a { color: var(--armor); }
+
+#overlay.pause h1, #overlay.pause #overlaySub, #overlay.pause .loop, #overlay.end .loop { display: none; }
+#overlay.pause .pauseTitle { display: block; }
+.credits { display: none; margin-top: 14px; font: 700 12px var(--num-font); letter-spacing: 2px; color: var(--dim); }
+#overlay.title .credits { display: inline-block; }
+.credits:hover { color: #fff; }
+
+/* Menu buttons: skewed glass slabs; the primary one is the molten-orange call to action */
+.btn { position: relative; width: 280px; padding: 12px 0; cursor: pointer; border: none; color: #f3e2d3;
+  font: 700 19px 'Rajdhani', sans-serif; letter-spacing: 6px; padding-left: 6px;
+  clip-path: polygon(12px 0, 100% 0, calc(100% - 12px) 100%, 0 100%);
+  background: linear-gradient(90deg, rgba(255,120,60,.16), rgba(255,120,60,.05)), rgba(10,4,2,.45);
+  box-shadow: inset 0 0 0 1px rgba(255,150,90,.28); transition: filter .12s, color .12s, background .12s; }
+.btn:hover, .btn:focus-visible { outline: none; color: #fff;
+  background: linear-gradient(90deg, rgba(255,110,40,.4), rgba(255,110,40,.12)), rgba(10,4,2,.5); }
+.btn.primary { font-size: 23px; padding: 14px 0; color: #fff; background: linear-gradient(90deg, #8c1500, #ff4a00); box-shadow: none; }
+.btn.primary:hover, .btn.primary:focus-visible { filter: brightness(1.2); background: linear-gradient(90deg, #8c1500, #ff4a00); }
+
+/* MICROWAVE quality: glows, blurs and shadows on the page are redrawn by the processor on such PCs */
+body.plain *, body.plain *::before, body.plain *::after { filter: none !important; backdrop-filter: none !important; box-shadow: none !important; text-shadow: none !important; }

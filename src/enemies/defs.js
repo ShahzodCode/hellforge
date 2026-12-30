@@ -1,0 +1,23 @@
+// Enemy tuning. Hit spheres are relative to the feet; `head: true` takes bonus damage.
+// `mass` divides knockback, `healthDrop` is the number of health pickups from an execution, and
+// `procedural` marks enemies built in code, with no .glb to load.
+// Seconds from the first flame until an enemy can move, attack and be hurt. One number for every quality level:
+// players on different ones may share a fight. What it looks like is up to fx/entrance.js.
+export const ENTRANCE = 1.1;
+
+export const DEFS = {
+  husk: {
+    hp: 60, speed: 5.4, half: 0.4, height: 1.9, mass: 1, healthDrop: 5, staggerAt: 0.35, ripCost: 1, gib: 0x7a5a44, score: 100,
+    spheres: [{ y: 0.5, r: 0.35 }, { y: 1.2, r: 0.5 }, { y: 1.78, r: 0.28, head: true }],
+  },
+  spitter: {
+    hp: 180, speed: 3.8, half: 0.6, height: 2.5, mass: 1, healthDrop: 7, staggerAt: 0.3, ripCost: 2, gib: 0x6a2a30, score: 250,
+    spheres: [{ y: 0.6, r: 0.45 }, { y: 1.55, r: 0.72 }, { y: 2.35, r: 0.36, head: true }],
+  },
+  // Attack ranges, damage and timing are at the top of brute.js
+  brute: {
+    hp: 520, speed: 4.2, half: 0.9, height: 3, mass: 6, healthDrop: 14, staggerAt: 0.22, ripCost: 3, gib: 0x4a403c, score: 600,
+    procedural: true, molten: true,
+    spheres: [{ y: 0.7, r: 0.6 }, { y: 1.95, r: 1.0 }, { y: 2.7, r: 0.38, head: true }],
+  },
+};

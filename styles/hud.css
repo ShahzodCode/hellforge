@@ -1,0 +1,179 @@
+/* In-game HUD: joined segmented vitals (bottom-left), equipment tiles + ammo (bottom-right). */
+/* --hud-k: final size of the corner groups = base size (.78) x the player's HUD scale setting */
+#hud { --hud-k: calc(var(--hud-scale, 1) * .78); --edge-gap: 18px; position: fixed; inset: 0; pointer-events: none; }
+#hud.hidden { display: none; }
+
+/* ---------- Full-screen feedback layers ---------- */
+#vignette { position: absolute; inset: 0; opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 45%, rgba(200, 0, 0, 0.75) 100%); }
+#pickupFlash { position: absolute; inset: 0; opacity: 0; box-shadow: inset 0 0 120px 20px var(--c, #3f6); }
+#hurtDir { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0; }
+#hurtDir .arrow { position: absolute; left: -40px; top: -190px; width: 80px; height: 26px;
+  background: radial-gradient(ellipse at center bottom, rgba(255,40,20,.95), transparent 70%); }
+
+/* ---------- Top: wave info + banner ---------- */
+#top { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); text-align: center; }
+#fps { position: absolute; top: 12px; right: 16px; font: 700 13px var(--num-font); letter-spacing: 1px; color: #9dff7a;
+  text-shadow: 0 1px 2px #000; font-variant-numeric: tabular-nums; }
+#fps.hidden { display: none; }
+#waveLabel { font-size: 18px; font-weight: 700; letter-spacing: 5px; text-shadow: 0 0 12px #f40, 0 1px 2px #000; }
+#hostiles { font-size: 13px; letter-spacing: 3px; color: var(--ink); opacity: .75; text-shadow: 0 1px 2px #000; }
+#banner { position: absolute; top: 24%; width: 100%; text-align: center; font-size: 54px; font-weight: 700;
+  letter-spacing: 14px; color: #ffd2b0; text-shadow: 0 0 24px #ff3c00, 0 0 4px #000; opacity: 0; transition: opacity .3s; }
+
+/* ---------- Center: crosshair, hit marker, context prompt ---------- */
+#crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: scale(var(--xs, 1)); }
+#crosshair i { position: absolute; background: #fff; box-shadow: 0 0 3px #000; transition: all .08s; }
+#crosshair i:nth-child(1) { width: 2px; height: 8px; left: -1px; top: calc(-8px - var(--g, 6px)); }
+#crosshair i:nth-child(2) { width: 2px; height: 8px; left: -1px; top: var(--g, 6px); }
+#crosshair i:nth-child(3) { height: 2px; width: 8px; top: -1px; left: calc(-8px - var(--g, 6px)); }
+#crosshair i:nth-child(4) { height: 2px; width: 8px; top: -1px; left: var(--g, 6px); }
+/* Scattergun reticle. --s scales with recoil; --m (0..1) morphs base -> sticky-bomb mode;
+   --cd (0..1) is the sticky cooldown progress shown by the side bars. */
+#crosshair .reticle { position: absolute; left: -32px; top: -32px; width: 64px; height: 64px; display: none; overflow: visible;
+  fill: none; stroke: #fff; stroke-width: .066; stroke-linecap: round; stroke-linejoin: round;
+  transform: scale(var(--s, 1)); filter: drop-shadow(0 0 1.5px rgba(0,0,0,.9)); }
+#crosshair.sg i { display: none; }
+#crosshair.sg .reticle { display: block; }
+#crosshair .ring { stroke-width: .028; opacity: .22; }
+/* Sticky mode: the straightened sides read dim while cooling down; .charge refills over them */
+#crosshair.cooling .sides { stroke-opacity: calc(1 - var(--m, 0) * .7); }
+#crosshair .charge { opacity: 0; }
+#crosshair.cooling .charge { opacity: var(--m, 0); }
+#crosshair .charge path { stroke-dasharray: var(--cd, 1) 1; }
+#crosshair.ready .sides { stroke: #ffe680; filter: drop-shadow(0 0 .05px #ffdd33) drop-shadow(0 0 2px #ffdd33); }
+#hitmarker { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; opacity: 0;
+  background:
+    linear-gradient(45deg, transparent 46%, #fff 46%, #fff 54%, transparent 54%),
+    linear-gradient(-45deg, transparent 46%, #fff 46%, #fff 54%, transparent 54%);
+  -webkit-mask: radial-gradient(circle, transparent 5px, #000 6px); mask: radial-gradient(circle, transparent 5px, #000 6px); }
+#hitmarker.head { filter: drop-shadow(0 0 3px #f50) sepia(1) saturate(8) hue-rotate(-20deg); }
+#prompt { position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); font-size: 20px; font-weight: 700;
+  letter-spacing: 3px; padding: 2px 12px; border: 2px solid currentColor; background: rgba(0,0,0,.25); opacity: 0; }
+
+/* ---------- Shared pieces: hex badge, digit readout, skewed segments ---------- */
+.badge { --c: #fff; position: relative; flex: none; width: 46px; height: 40px; display: grid; place-items: center;
+  clip-path: polygon(24% 0, 76% 0, 100% 50%, 76% 100%, 24% 100%, 0 50%);
+  background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--c) 26%, transparent), rgba(0,0,0,.22) 80%); }
+.badge::before { content: ''; position: absolute; inset: 0; background: var(--c); opacity: .9;
+  clip-path: polygon(evenodd, 24% 0, 76% 0, 100% 50%, 76% 100%, 24% 100%, 0 50%, 24% 0,
+    calc(24% + 1px) 2px, calc(76% - 1px) 2px, calc(100% - 2.3px) 50%, calc(76% - 1px) calc(100% - 2px), calc(24% + 1px) calc(100% - 2px), 2.3px 50%, calc(24% + 1px) 2px); }
+.badge svg { position: relative; width: 24px; height: 24px; fill: none; stroke: var(--c); stroke-width: 2;
+  stroke-linejoin: round; filter: drop-shadow(0 0 3px var(--c)); }
+.vital .badge, .ammoMain .badge { --c: inherit; }
+.badge.sm { width: 34px; height: 30px; }
+.badge.sm svg { width: 18px; height: 18px; }
+
+.digits { font-family: var(--num-font); font-weight: 700; line-height: 1; color: var(--c);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--c) 70%, transparent), 0 1px 2px #000; font-variant-numeric: tabular-nums; }
+
+.segs { display: flex; gap: 4px; padding-left: 4px; }
+.seg { position: relative; width: 20px; height: 18px; transform: skewX(-24deg); overflow: hidden;
+  background: color-mix(in srgb, var(--c) 10%, rgba(0,0,0,.22));
+  border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); }
+.seg b { position: absolute; top: 0; bottom: 0; left: 0; width: var(--f, 0%);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 70%, #fff), var(--c) 45%, color-mix(in srgb, var(--c) 70%, #000));
+  box-shadow: 0 0 8px var(--c); }
+.seg s { position: absolute; top: 0; bottom: 0; left: var(--f, 0%); width: var(--g, 0%); background: rgba(255,255,255,.85); }
+
+/* ---------- Vitals (bottom-left) ----------
+   Two rows share one trapezoid: the right edge slants continuously from the top row into the
+   bottom one. Each row is a clipped .plate (tinted fill) inside a .vital whose drop-shadow
+   traces the clipped shape as a colored outline. */
+/* Each corner group scales by --hud-k from its own corner */
+#vitals { --slant: 14px; position: absolute; left: var(--edge-gap); bottom: var(--edge-gap); display: flex; flex-direction: column; gap: 3px;
+  transform: scale(var(--hud-k)); transform-origin: left bottom; }
+.vital { --c: var(--armor); position: relative;
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--c) 30%, transparent)); }
+.vital.health { --c: var(--health); }
+/* Outline: a ring-shaped clip (outer contour + inner contour, evenodd) over the glass plate */
+.vital::after, .ammoMain::after { content: ''; position: absolute; inset: 0; pointer-events: none; clip-path: var(--ring);
+  background: linear-gradient(var(--fade, 90deg), var(--c), color-mix(in srgb, var(--c) 60%, transparent) 65%, color-mix(in srgb, var(--c) 20%, transparent)); }
+.vital.armor { --ring: polygon(evenodd, 12px 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%, 0 12px, 12px 0,
+  12.6px 1.5px, calc(100% - 2px) 1.5px, calc(100% - var(--slant) - 1.1px) calc(100% - 1.5px), 1.5px calc(100% - 1.5px), 1.5px 12.6px, 12.6px 1.5px); }
+.vital.health { --ring: polygon(evenodd, 0 0, calc(100% - var(--slant)) 0, calc(100% - var(--slant) * 2) 100%, 12px 100%, 0 calc(100% - 12px), 0 0,
+  1.5px 1.5px, calc(100% - var(--slant) - 2px) 1.5px, calc(100% - var(--slant) * 2 - 1.1px) calc(100% - 1.5px), 12.6px calc(100% - 1.5px), 1.5px calc(100% - 12.6px), 1.5px 1.5px); }
+.vital .plate { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 calc(var(--slant) * 2 + 12px) 0 6px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--c) 16%, transparent), transparent 60%),
+    linear-gradient(90deg, color-mix(in srgb, var(--c) 20%, rgba(0,0,0,.34)), color-mix(in srgb, var(--c) 8%, rgba(0,0,0,.14))); }
+/* top row: chamfered top-left, right edge slants in by one step */
+.vital.armor .plate { clip-path: polygon(12px 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%, 0 12px); }
+/* bottom row: continues the slant, chamfered bottom-left */
+.vital.health .plate { clip-path: polygon(0 0, calc(100% - var(--slant)) 0, calc(100% - var(--slant) * 2) 100%, 12px 100%, 0 calc(100% - 12px)); }
+.vital .digits { font-size: 30px; min-width: 56px; text-align: right; }
+.vital.gain .plate { animation: gain .35s ease-out; }
+@keyframes gain { from { filter: brightness(1.9); } to { filter: none; } }
+.vital.health.low { --c: var(--danger); }
+.vital.health.low .digits, .vital.health.low .badge { animation: pulse .45s infinite alternate; }
+@keyframes pulse { to { opacity: .45; } }
+
+/* ---------- Equipment tiles (bottom-right, above ammo) ---------- */
+#equipment { position: absolute; right: var(--edge-gap); bottom: calc(var(--edge-gap) + 66px * var(--hud-k)); display: flex; gap: 10px; align-items: flex-end;
+  transform: scale(var(--hud-k)); transform-origin: right bottom; }
+.tile { --c: #fff; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.tile.dash { --c: #d8ecff; }
+.tile.ripper { --c: #ff3a30; }
+.tile.ember { --c: #ffc21a; }
+.tile .key { font: 700 11px var(--num-font); color: #101010; background: rgba(244,244,244,.82); padding: 1px 6px; min-width: 20px;
+  text-align: center; border-radius: 2px; box-shadow: 0 1px 3px rgba(0,0,0,.7); letter-spacing: .5px; }
+.tile .frame { position: relative; width: 60px; height: 42px; display: grid; place-items: center; overflow: hidden;
+  transform: skewX(-14deg); border: 2px solid color-mix(in srgb, var(--c) 85%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 34%, transparent), color-mix(in srgb, var(--c) 12%, rgba(0,0,0,.2)));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--c) 35%, transparent), inset 0 0 10px color-mix(in srgb, var(--c) 25%, transparent);
+  transition: filter .15s, box-shadow .15s; }
+.tile .frame svg { position: relative; width: 26px; height: 26px; transform: skewX(14deg); fill: none; stroke-width: 2;
+  stroke: color-mix(in srgb, var(--c) 45%, #fff); stroke-linejoin: round; stroke-linecap: round;
+  filter: drop-shadow(0 0 3px var(--c)); }
+.tile .segs { gap: 3px; padding: 0; min-height: 7px; }
+.tile .seg { width: 14px; height: 7px; }
+/* Unavailable: no dash charges / not enough ripper fuel / ember on cooldown */
+.tile.off .frame { filter: saturate(.3) brightness(.7); opacity: .55; box-shadow: none; }
+.tile.ember .charge { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--p, 1) * 100%);
+  background: linear-gradient(0deg, color-mix(in srgb, var(--c) 55%, transparent), color-mix(in srgb, var(--c) 20%, transparent)); }
+.tile.ember.ready .frame { animation: ready 0.7s infinite alternate; }
+@keyframes ready { to { box-shadow: 0 0 18px var(--c), inset 0 0 16px color-mix(in srgb, var(--c) 60%, transparent); } }
+.tile.deny { animation: deny .3s; }
+@keyframes deny { 0%, 100% { translate: 0; } 25% { translate: -6px; } 75% { translate: 6px; } }
+
+/* ---------- Weapon + ammo (bottom-right) ---------- */
+#weapon { --c: var(--shells); position: absolute; right: var(--edge-gap); bottom: var(--edge-gap); display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
+  transform: scale(var(--hud-k)); transform-origin: right bottom; }
+#weapon.cells { --c: var(--cells); }
+#weapon.rockets { --c: var(--rockets); }
+#weapon.empty { --c: var(--danger); }
+.ammoMain { position: relative; --fade: 270deg; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--c) 30%, transparent));
+  --ring: polygon(evenodd, 18px 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%, 18px 0,
+    19.1px 1.5px, calc(100% - 12.6px) 1.5px, calc(100% - 1.5px) 12.6px, calc(100% - 1.5px) calc(100% - 1.5px), 2.1px calc(100% - 1.5px), 19.1px 1.5px); }
+.ammoMain .plate { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 6px 0 34px;
+  clip-path: polygon(18px 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--c) 16%, transparent), transparent 60%),
+    linear-gradient(270deg, color-mix(in srgb, var(--c) 20%, rgba(0,0,0,.34)), color-mix(in srgb, var(--c) 8%, rgba(0,0,0,.14))); }
+.ammoMain .digits { font-size: 44px; min-width: 84px; text-align: right; }
+.ammoMain .badge { width: 50px; height: 44px; }
+.ammoMain .badge .icon-cells, .ammoMain .badge .icon-rockets { display: none; }
+#weapon.cells .badge .icon-shells, #weapon.rockets .badge .icon-shells { display: none; }
+#weapon.rockets .badge .icon-rockets { display: block; }
+#weapon.cells .badge .icon-cells { display: block; }
+
+/* Weapon slots, left of the ammo: key, ammo colour, the one in hand raised; dim without ammo */
+#arsenal { position: absolute; right: calc(var(--edge-gap) + 224px * var(--hud-k)); bottom: var(--edge-gap); text-align: right;
+  transform: scale(var(--hud-k)); transform-origin: right bottom; }
+#arsenal .name { font: 700 15px var(--num-font); letter-spacing: 3px; color: var(--ink); text-shadow: 0 1px 3px #000; margin-bottom: 7px; opacity: 0; transition: opacity .35s; }
+#arsenal .slots { display: flex; gap: 5px; align-items: flex-end; justify-content: flex-end; }
+#arsenal .slot { width: 30px; height: 24px; display: grid; place-items: center; transform: skewX(-14deg); font: 700 13px var(--num-font);
+  color: color-mix(in srgb, var(--c) 45%, #fff); text-shadow: 0 1px 2px #000; border-bottom: 3px solid var(--c);
+  background: color-mix(in srgb, var(--c) 14%, rgba(0,0,0,.42)); transition: height .12s, background .12s; }
+#arsenal .slot.shells { --c: var(--shells); } #arsenal .slot.cells { --c: var(--cells); } #arsenal .slot.rockets { --c: var(--rockets); }
+#arsenal .slot.on { height: 34px; background: color-mix(in srgb, var(--c) 55%, rgba(0,0,0,.3)); color: #fff; }
+#arsenal .slot.none { opacity: .4; filter: saturate(.3); }
+
+/* Harrow: ticks light up over an enemy the harpoon can reach; the bar refills while it is wound back */
+#crosshair .hookBar { display: none; position: absolute; left: -20px; top: 22px; width: 40px; height: 3px; background: rgba(0,0,0,.55); }
+#crosshair .hookBar::after { content: ''; position: absolute; inset: 0; width: calc(var(--hk, 1) * 100%); background: var(--shells); }
+#crosshair.winding .hookBar { display: block; }
+#crosshair.hook i { background: #ffc65a; box-shadow: 0 0 6px #ff9a1e, 0 0 2px #000; }
+
+/* ?player only */
+#previewHelp { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); font: 600 15px var(--num-font); letter-spacing: 2px; color: var(--ink); text-shadow: 0 1px 3px #000; }

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HELLFORGE: Crucible</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Rajdhani:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles/main.css">
+<link rel="stylesheet" href="styles/hud.css">
+<link rel="stylesheet" href="styles/menu.css">
+<link rel="stylesheet" href="styles/coop.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="hud" class="hidden">
+  <div id="vignette"></div>
+  <div id="pickupFlash"></div>
+  <div id="hurtDir"><div class="arrow"></div></div>
+
+  <div id="fps" class="hidden"></div>
+  <div id="team"></div>
+  <div id="top">
+    <div id="waveLabel">—</div>
+    <div id="hostiles"></div>
+  </div>
+  <div id="banner"></div>
+
+  <!-- Crosshair: plain ticks (pulse rifle) or the scattergun reticle. While RMB is held only the
+       side chevrons (#retSides, reshaped by hud.js) straighten into the sticky-bomb bars; the
+       arcs stay. Units: circle radius ~1. -->
+  <div id="crosshair"><i></i><i></i><i></i><i></i><b class="hookBar"></b>
+    <svg class="reticle" viewBox="-1.2 -1.2 2.4 2.4">
+      <circle class="ring" r="1.12"/>
+      <path class="arcs" d="M-.62 -.68A.92 .92 0 0 1 .62 -.68M-.62 .68A.92 .92 0 0 0 .62 .68"/>
+      <path class="sides" id="retSides" d="M-.62 -.24L-.8 -.05Q-.85 0 -.8 .05L-.62 .24M.62 -.24L.8 -.05Q.85 0 .8 .05L.62 .24"/>
+      <g class="charge">
+        <path pathLength="1" d="M-.66 .32V-.32"/>
+        <path pathLength="1" d="M.66 .32V-.32"/>
+      </g>
+    </svg>
+  </div>
+  <div id="hitmarker"></div>
+  <div id="prompt"></div>
+
+  <!-- Vitals: segment count grows with the max value, so upgrades extend the bar -->
+  <div id="vitals">
+    <div class="vital armor" id="armorRow"><div class="plate">
+      <div class="badge"><svg viewBox="0 0 24 24"><path d="M12 2.5 19.5 5.5v6c0 4.8-3.2 8.6-7.5 10-4.3-1.4-7.5-5.2-7.5-10v-6z"/><path d="M8 11l4 3 4-3M8 7.5l4 3 4-3"/></svg></div>
+      <div class="digits" id="arNum">50</div>
+      <div class="segs" id="arSegs"></div>
+    </div></div>
+    <div class="vital health" id="healthRow"><div class="plate">
+      <div class="badge"><svg viewBox="0 0 24 24"><path d="M9 3.5h6v5.5h5.5v6H15v5.5H9V15H3.5V9H9z"/></svg></div>
+      <div class="digits" id="hpNum">100</div>
+      <div class="segs" id="hpSegs"></div>
+    </div></div>
+  </div>
+
+  <!-- Equipment tiles: key label, slanted color frame with icon, charge pips -->
+  <div id="equipment">
+    <div class="tile dash" id="dashTile">
+      <span class="key" data-action="dash">SHIFT</span>
+      <div class="frame"><svg viewBox="0 0 24 24"><path d="M5 6l6 6-6 6M12 6l6 6-6 6"/></svg></div>
+      <div class="segs" id="dashSegs"></div>
+    </div>
+    <div class="tile ripper" id="ripChip">
+      <span class="key" data-action="ripper">C</span>
+      <div class="frame"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.8"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></div>
+      <div class="segs" id="ripSegs"></div>
+    </div>
+    <div class="tile ember" id="emberChip">
+      <span class="key" data-action="ember">G</span>
+      <div class="frame"><div class="charge"></div><svg viewBox="0 0 24 24"><path d="M12 21.5c-4 0-6.5-2.7-6.5-6.3 0-3.8 3.2-5.7 3.7-9.7 2.4 1.5 3.4 3.6 3.3 5.6 1-.6 1.8-1.8 2-3.3 2.3 2 3.9 4.5 3.9 7.4 0 3.6-2.4 6.3-6.4 6.3z"/></svg></div>
+      <div class="segs"></div>
+    </div>
+  </div>
+
+  <!-- One slot per weapon, filled in by hud.js -->
+  <div id="arsenal"><div class="name"></div><div class="slots"></div></div>
+
+  <div id="weapon">
+    <div class="ammoMain"><div class="plate">
+      <div class="digits" id="ammoNum">24</div>
+      <div class="badge">
+        <svg class="icon-shells" viewBox="0 0 24 24"><path d="M8 9h8v12H8zM8 13h8M9 9V5.5a3 3 0 0 1 6 0V9"/></svg>
+        <svg class="icon-cells" viewBox="0 0 24 24"><path d="M7 4h10v16H7zM10 2.5h4M13.5 7.5l-3 4.5h3l-3 4.5"/></svg>
+        <svg class="icon-rockets" viewBox="0 0 24 24"><path d="M12 2.5c2.6 2.4 3.6 5 3.6 8V17H8.4v-6.500c0-3 1-5.600 3.600-8zM8.400 12.500L5 16.500V20l3.400-3M15.600 12.500L19 16.500V20l-3.400-3M10.500 19.500v2M13.500 19.500v2"/></svg>
+      </div>
+    </div></div>
+  </div>
+</div>
+
+<!-- Title / pause / end screen. main.js sets the mode class: title | pause | end -->
+<div id="overlay" class="title">
+  <div class="panel">
+    <h1>HELLFORGE<span>CRUCIBLE</span></h1>
+    <h2 class="pauseTitle">PAUSED</h2>
+    <p id="overlaySub">Survive the Cinder Crucible.</p>
+    <!-- Co-op, see src/ui/coop-ui.js -->
+    <form id="coopForm" autocomplete="off" hidden>
+      <label>NAME<input id="coopName" maxlength="14" placeholder="SLAYER" spellcheck="false"></label>
+      <button id="coopMake" class="btn primary" type="button">MAKE A ROOM</button>
+      <div class="coopOr">OR JOIN ONE</div>
+      <label>ROOM CODE<input id="coopCode" maxlength="5" placeholder="ABCDE" spellcheck="false"></label>
+      <button class="btn" type="submit">JOIN</button>
+      <p id="coopError" role="status"></p>
+      <button id="coopBack" class="btn" type="button">BACK</button>
+    </form>
+    <div id="coopRoom" hidden>
+      <div class="roomHead"><div>ROOM CODE<span id="coopRoomCode"></span></div><button id="coopCopy" type="button">COPY INVITE LINK</button></div>
+      <ul id="coopPlayers"></ul>
+    </div>
+    <div class="menuButtons">
+      <button id="startBtn" class="btn primary" type="button">CLICK TO FIGHT</button>
+      <button id="coopBtn" class="btn" type="button">PLAY WITH FRIENDS</button>
+      <button id="settingsBtn" class="btn" type="button">SETTINGS</button>
+      <button id="restartBtn" class="btn" type="button">RESTART</button>
+    </div>
+    <p class="loop">Executions drop <em class="h">health</em> · Ripper kills drop <em class="o">ammo</em> · Hitting burning enemies drops <em class="a">armor</em></p>
+    <a class="credits" href="credits.html" target="_blank" rel="noopener">MODEL CREDITS</a>
+  </div>
+</div>
+
+<!-- Settings drawer, filled in by src/ui/settings-panel.js -->
+<aside id="settings" aria-hidden="true"></aside>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

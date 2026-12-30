@@ -1,0 +1,42 @@
+/* Co-op: the form for making or joining a room, the room itself, and the team list in the HUD */
+#coopForm, #coopRoom { width: 380px; margin: 0 auto 14px; }
+#coopForm[hidden], #coopRoom[hidden], .menuButtons [hidden] { display: none; }
+#overlay.joining .menuButtons, #overlay.joining .loop, #overlay.joining #overlaySub, #overlay.room .loop { display: none; }
+
+#overlay.pause.room #overlaySub { display: block; margin-top: 0; }
+#overlay.pause.room .pauseTitle { margin-bottom: 8px; }
+
+#coopForm { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 22px; }
+#coopForm label { display: grid; grid-template-columns: 110px 1fr; align-items: center; width: 280px; text-align: left;
+  font: 700 12px var(--num-font); letter-spacing: 3px; color: var(--accent); }
+#coopForm input { min-width: 0; padding: 10px 12px; border: none; color: #fff; background: rgba(10,4,2,.55);
+  box-shadow: inset 0 0 0 1px rgba(255,150,90,.28); font: 700 18px var(--num-font); letter-spacing: 1px; user-select: text; }
+#coopForm input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+#coopForm input::placeholder { color: rgba(255,233,214,.28); }
+#coopCode { letter-spacing: 6px !important; text-transform: uppercase; }
+#coopError { min-height: 20px; margin: 0; font-size: 16px; color: #ffcf9a; }
+.coopOr { width: 280px; display: flex; align-items: center; gap: 12px; font: 700 11px var(--num-font); letter-spacing: 3px; color: var(--dim); }
+.coopOr::before, .coopOr::after { content: ''; flex: 1; height: 1px; background: rgba(255,150,90,.25); }
+
+.roomHead { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.roomHead div { text-align: left; font: 700 11px var(--num-font); letter-spacing: 3px; color: var(--dim); }
+#coopRoomCode { display: block; font-size: 34px; letter-spacing: 8px; color: #fff; user-select: text; }
+#coopCopy { cursor: pointer; border: none; padding: 10px 14px; color: var(--ink); background: rgba(255,120,60,.16); font: 700 12px var(--num-font); letter-spacing: 1px; }
+#coopCopy:hover, #coopCopy:focus-visible { outline: none; background: rgba(255,110,40,.4); color: #fff; }
+#coopPlayers { margin: 12px 0 0; padding: 0; list-style: none; }
+#coopPlayers li { display: flex; align-items: center; gap: 10px; margin-top: 4px; padding: 7px 12px; font-size: 19px; font-weight: 700; letter-spacing: 1px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--c) 34%, transparent), rgba(10,4,2,.35)); }
+#coopPlayers li::before { content: ''; width: 10px; height: 10px; background: var(--c); }
+#coopPlayers small { font: 700 10px var(--num-font); letter-spacing: 2px; color: var(--dim); }
+.btn:disabled { cursor: default; color: rgba(255,255,255,.6); background: rgba(10,4,2,.45); filter: none !important; box-shadow: inset 0 0 0 1px rgba(255,150,90,.2); }
+#overlay.room .btn.primary { font-size: 18px; letter-spacing: 3px; }
+
+#team { position: absolute; left: var(--edge-gap); top: 18px; display: flex; flex-direction: column; gap: 6px; }
+.mate { position: relative; display: grid; grid-template-columns: 18px auto 1fr; align-items: center; gap: 6px; width: 200px; padding: 4px 8px 9px;
+  font-size: 15px; font-weight: 700; letter-spacing: 1px; background: linear-gradient(90deg, rgba(0,0,0,.45), rgba(0,0,0,.1)); text-shadow: 0 1px 2px #000; }
+.mate em { font-style: normal; }
+.mate b { font-size: 11px; line-height: 1; color: var(--c); text-align: center; }
+.mate span { text-align: right; font-size: 13px; color: #ffe2c4; }
+.mate i { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.14); }
+.mate i::before { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--f, 0%); background: var(--c); }
+.mate.down { background: linear-gradient(90deg, rgba(160,20,10,.65), rgba(60,5,0,.2)); }

@@ -1,0 +1,9 @@
+.*
+node_modules
+server
+scripts
+serve.js
+package.json
+package-lock.json
+wrangler.jsonc
+README.md

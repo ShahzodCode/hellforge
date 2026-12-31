@@ -343,6 +343,20 @@ export class Sfx {
       this.tone(120, 0.6, { type: 'sawtooth', freqEnd: 420, gain: 0.2, attack: 0.4 });
     }, 0.45);
   }
+  // Bellows filling up before it spits or bites
+  inhale(pos, k = 1, dur = 0.7) {
+    this.duck(dur);
+    this.at(pos, () => {
+      this.noise(dur, { type: 'bandpass', freq: 260 * k, freqEnd: 1900 * k, q: 2, gain: 0.95, attack: dur * 0.7 });
+      this.tone(48 * k, dur, { type: 'sawtooth', freqEnd: 118 * k, gain: 0.24, attack: dur * 0.6 });
+    }, 0.45);
+  }
+  bite(pos) {
+    this.at(pos, () => {
+      this.noise(0.09, { type: 'bandpass', freq: 1900, freqEnd: 700, q: 1.6, gain: 0.9 });
+      this.tone(120, 0.16, { type: 'triangle', freqEnd: 45, gain: 0.7 });
+    });
+  }
   // Husk about to swing, 0.38 s before the hit: a hoarse yell that rises until it lands
   shriek(pos, k = 1) {
     if (this.throttle('shriek', 80)) return;
@@ -361,6 +375,10 @@ export class Sfx {
         // Clicks deep in the throat, then a hiss
         for (let i = 0; i < 6; i++) this.voice(0.055, { f: (170 - i * 9) * k, from: EH, breath: 0.8, gain: 0.7, attack: 0.004, delay: i * (0.05 + i * 0.006) });
         this.noise(0.5 * l, { type: 'bandpass', freq: 3400 * k, freqEnd: 1900, q: 2.5, gain: 0.35, attack: 0.15, delay: 0.34 });
+      } else if (type === 'bellows') {
+        // A slow wheeze in, a wet rumble out
+        this.noise(0.8 * l, { type: 'bandpass', freq: 420 * k, freqEnd: 1150 * k, q: 2.2, gain: 0.4, attack: 0.45 });
+        this.voice(1.0 * l, { f: 58 * k, fEnd: 43 * k, from: OO, to: UH, breath: 0.6, rough: 13, gain: 0.95, attack: 0.2, delay: 0.75 * l });
       } else {
         this.tone(52 * k, 0.9, { type: 'sawtooth', freqEnd: 38 * k, gain: 0.28, attack: 0.15 });
         this.noise(0.9, { type: 'bandpass', freq: 340 * k, freqEnd: 180, q: 1.5, gain: 0.55, attack: 0.15 });
@@ -371,6 +389,7 @@ export class Sfx {
     if (this.throttle('pain', 110)) return;
     this.at(pos, () => {
       if (type === 'husk') this.voice(0.24, { f: 190 * k, fEnd: 105 * k, from: AH, to: UH, breath: 0.6, rough: 38, gain: 1.5, attack: 0.012 });
+      else if (type === 'bellows') this.voice(0.34, { f: 120 * k, fEnd: 62 * k, from: OO, to: AH, breath: 0.7, rough: 19, gain: 1.6, attack: 0.015 });
       else this.voice(0.2, { f: 390 * k, fEnd: 210 * k, from: EH, to: AH, breath: 0.9, rough: 61, gain: 1.3, attack: 0.008 });
     });
   }
@@ -381,6 +400,9 @@ export class Sfx {
       if (type === 'husk') {
         this.voice(0.85, { f: 170 * k, fEnd: 58 * k, from: AH, to: OO, breath: 0.7, rough: 27, gain: 1.4, attack: 0.02 });
         this.chain(0.55);
+      } else if (type === 'bellows') {
+        this.voice(1.1, { f: 125 * k, fEnd: 36 * k, from: AH, to: OO, breath: 0.8, rough: 15, gain: 1.5, attack: 0.03 });
+        this.noise(1.3, { type: 'bandpass', freq: 2400, freqEnd: 260, q: 1.4, gain: 0.5, attack: 0.05, delay: 0.1 }); // the gas going out of it
       } else {
         this.voice(0.6, { f: 470 * k, fEnd: 120 * k, from: EH, to: UH, breath: 1, rough: 70, gain: 0.95, attack: 0.015 });
         this.noise(0.9, { type: 'bandpass', freq: 2600, freqEnd: 500, q: 1.2, gain: 0.3, attack: 0.2, delay: 0.3 }); // the fire in it going out

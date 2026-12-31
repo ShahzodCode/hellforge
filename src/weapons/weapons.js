@@ -433,7 +433,7 @@ export class Weapons {
       s.mesh.position.copy(s.pos);
       s.mesh.scale.setScalar(1 + Math.max(0, Math.sin(G.time * 40)) * 0.5);
       if (s.fuse <= 0) {
-        this.explode(s.pos);
+        this.explode(s.pos, undefined, undefined, 0, s.enemy);
         G.scene.remove(s.mesh);
         this.stickies.splice(i, 1);
       }
@@ -441,10 +441,10 @@ export class Weapons {
   }
 
   // `self` is the most it can hurt the player, at the very centre
-  explode(pos, R = 5, dmg = 110, self = 0) {
+  explode(pos, R = 5, dmg = 110, self = 0, stuck = null) {
     G.fx.explosion(pos, R * 0.8);
     G.sfx.explode(pos);
-    G.enemies.radiusDamage(pos, R, dmg);
+    G.enemies.radiusDamage(pos, R, dmg, stuck);
     G.net?.tell('b', ...pos.toArray().map((v) => Math.round(v * 100) / 100), R);
     const p = G.player;
     p.chest(_v).sub(pos);

@@ -21,7 +21,7 @@ Add `?player` to look at the multiplayer player model: no enemies, three bots th
 | LMB / RMB | Fire / weapon mod, see Weapons |
 | 1 to 3, wheel, Q | Switch weapon / last weapon |
 | F | Melee, or **execute** a staggered enemy (it flashes orange and blue) → health |
-| C | **Ripper**: kill an enemy with fuel → ammo spray (husk 1 pip, spitter 2, brute 3) |
+| C | **Ripper**: kill an enemy with fuel → ammo spray (husk 1 pip, spitter and bellows 2, brute 3) |
 | G | **Ember Burst**: set enemies on fire in a cone → hits on burning enemies drop armor |
 | E (hold) | Co-op: help up a teammate who is down |
 
@@ -32,7 +32,8 @@ Add `?player` to look at the multiplayer player model: no enemies, three bots th
 **PLAY WITH FRIENDS**, then **CREATE A LOBBY**. Give the others the five-letter code or the invite link. Up to 4 players, each on any quality level.
 
 - **On one Wi-Fi:** `npm start` prints an address friends can open. Windows may ask to let Node through the firewall.
-- **Over the internet:** https://hellforge.hellforge-crucible.workers.dev
+- **Over the internet:** https://hellforge.hellforge-crucible.workers.dev, or https://hellforge-two.vercel.app. Vercel only
+  hands out the files; its lobbies run on Cloudflare too, so publish both whenever `PROTOCOL` in `server/room.mjs` goes up.
 
 Everyone wears the same suit; the color of the stripes on shoulder, chest and hands and the name above the head tell who is who.
 Whoever creates the lobby is the host: their browser runs the enemies and waves. If the host leaves or closes the tab, the run ends for everyone.
@@ -71,9 +72,10 @@ a column of fire; on MICROWAVE and LOW they climb out of glowing ground. Both ta
 |---|---|---|
 | Husk | Shambles in and claws | Keep moving, or execute it for health |
 | Spitter | Fireballs from range, claws up close. Circles, leaps aside, and runs on all fours when far away | Strafe, use cover |
+| Bellows | Floats overhead, spits brimstone that bends after you and leaves a burning pool, dives to bite | Stick one bomb on it (SCATTERGUN, hold RMB): it chokes and sinks for 5 s, ready to execute |
 | Brute | Fist slam with a ground shockwave, long charge, leap onto ledges | Jump the shockwave; sidestep the charge so it hits a wall and stuns itself |
 
-A run is 8 waves. Brutes arrive in wave IV, with at most two alive at once.
+A run is 8 waves. Brutes arrive in wave IV and bellows in wave V, with at most two of each alive at once.
 
 ## Quality levels
 Settings, Video. The first visit picks a level from the graphics chip; the player's own choice is kept after that.
@@ -152,7 +154,7 @@ scripts/slim_guns.py  shrinks downloaded gun models (drops hidden parts, WebP te
 - **New enemy attack in co-op:** aim at `e.target`, not `G.player`; it may be a teammate. Announce it with a cue (`CUES` in `enemies.js`) so the others see it, and let only the player who is hit take the damage.
 - **How players look:** `src/player/avatar.js` shows this project's own marine, `marine_player.glb`. Build it with `blender -b --factory-startup --python scripts/blender/build_marine.py -- scripts/blender/marine rig_export`: body in `build_marine.py`, masks in `marine_masks.py`, skeleton, moves and baked textures in `marine_rig.py` (it reads the moves from `scripts/blender/marine/moves.blend`). The textures hold no paint: the vertex attribute `_SLOT` says which paint a spot has (armor, stripes, mask, mouthpiece, headband) and the shader adds its color. Colors and mask sets are in `src/player/look.js`; a new mask piece goes into `marine_masks.py` and `STYLES`. Look at the moves with `?player`.
 - **Hands that touch the world:** `src/player/hands.js` poses a separate copy of the same arms by code, with IK and per-finger curls (`CURLS`). Give each hand a target in the arena every frame; `ClimbHands` in `climb.js` is the example. No Blender needed. Climb reach and speed are the constants at the top of `climb.js`.
-- **Husk and spitter models:** built from nothing by `scripts/blender/build_husk.py` and `build_spitter.py`, which share `monster.py` (sculpting with blended shapes, baking onto a light mesh, skeleton, moves). Run `blender -b --factory-startup --python scripts/blender/build_husk.py -- <folder for pictures> look`, then `moves` to see the moves and `export` to write the game's file. A new monster is one more file like these. Clips called `run2`, `death3` and so on are picked at random as variations. `SPEED` in the script must match `speed` in `defs.js`, or the feet slide.
+- **Husk, spitter and bellows models:** built from nothing by `scripts/blender/build_husk.py`, `build_spitter.py` and `build_bellows.py`, which share `monster.py` (sculpting with blended shapes, baking onto a light mesh, skeleton, moves). Run `blender -b --factory-startup --python scripts/blender/build_husk.py -- <folder for pictures> look`, then `moves` to see the moves and `export` to write the game's file. A new monster is one more file like these. Clips called `run2`, `death3` and so on are picked at random as variations. `SPEED` in the script must match `speed` in `defs.js`, or the feet slide.
 - **New enemy:** add tuning to `src/enemies/defs.js`, a rig builder in `src/enemies/models.js`, and an AI method in `Enemies.update()`. For a bigger one built in code, follow `src/enemies/brute.js` and set `procedural: true`.
 - **New sound:** add a method to `src/core/audio.js`; `voice()` there makes throats for monsters; wrap it in `this.at(pos, ...)` to place it in the arena.
 - **Music:** riffs, drum patterns and tempo are at the top of `src/core/music.js`; `mood()` decides how intense it gets.

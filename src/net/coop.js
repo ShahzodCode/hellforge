@@ -29,7 +29,7 @@ const SILENT = 6;        // seconds without a message until a player no longer t
 const HOST_LOST = 15;    // ... and until guests give up on the host
 const HELP = { reach: 2.8, time: 2.5, health: 50 };
 const DODGED = 4.5;      // metres; whoever is farther from the attacker than this got away in time
-const SOURCES = ['gun', 'explosion'];
+const SOURCES = ['gun', 'explosion', 'sticky'];
 const SHOT = { // how other players' shots look: rays drawn, spread, colour, width
   scattergun: [4, 0.075, 0xffc080, 0.025, 'shotgun'],
   pulse: [1, 0.012, 0xb89aff, 0.022, 'rifle'],
@@ -264,7 +264,7 @@ export class Coop {
     if (kind === 'd') {
       const [amount, x, y, z, dx, dy, dz, source, push] = v;
       G.enemies.damage(e, clamp(amount, 0, 3000), _a.set(x, y, z), _b.set(dx, dy, dz), { source: SOURCES[source], by: mate.id, push: clamp(push, 0, 20) });
-      if (SOURCES[source] === 'explosion' && !e.dead && e.state !== 'held') e.vel.y += 4 / e.def.mass;
+      if (source > 0 && !e.dead && e.state !== 'held') e.vel.y += 4 / e.def.mass;
     } else if (kind === 'g') { if (e.state === 'active' || e.state === 'stagger') G.enemies.hold(e, mate.id); }
     else if (kind === 'k' && e.state === 'held' && e.holder === mate.id) G.enemies.kill(e, v[0] === 'rip' ? 'rip' : 'exec', mate.id);
   }

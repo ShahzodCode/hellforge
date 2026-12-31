@@ -9,8 +9,8 @@ Third-party assets used in this project. CC-BY-4.0 requires attribution wherever
 | `models/player/slayer_arms.glb`, `models/player/slayer_body.glb`, `models/player/slayer_player.glb` | Doom Slayer | irons3th (https://sketchfab.com/irons3th) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) | https://sketchfab.com/3d-models/doom-slayer-e3de321869744c70bd7971be7c6a6fee |
 
 Made for this project, no credit needed: `models/player/marine_player.glb` (the marine on the menu and in co-op, built from
-nothing by `scripts/blender/build_marine.py`), and `models/enemies/husk.glb` and `models/enemies/spitter.glb` (built from nothing by
-`scripts/blender/build_husk.py` and `build_spitter.py`). `slayer_player.glb` and `slayer_body.glb`, which it replaced, are no longer loaded by the game.
+nothing by `scripts/blender/build_marine.py`), and `models/enemies/husk.glb`, `spitter.glb` and `bellows.glb` (built from nothing by
+`scripts/blender/build_husk.py`, `build_spitter.py` and `build_bellows.py`). `slayer_player.glb` and `slayer_body.glb`, which it replaced, are no longer loaded by the game.
 
 Changes: files renamed; alternate attachment meshes removed and textures stored as WebP with
 `scripts/slim_guns.py`. At load time the legacy

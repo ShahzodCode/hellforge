@@ -21,6 +21,7 @@ export const SHOTS = {
   fire: { hot: 0xffe9a0, main: 0xff5408, dark: 0x3a0a02, r: 0.3, tail: 4.6, speed: 19, dmg: 16, life: 4, pitch: 1 },
   acid: { hot: 0xeeffb0, main: 0x62e012, dark: 0x0c2a04, r: 0.25, tail: 3, speed: 16, dmg: 10, life: 5, gravity: 13, pitch: 0.7, pool: { r: 1.7, time: 5, dmg: 6 } },
   hex: { hot: 0xf4d8ff, main: 0x9a2cff, dark: 0x16032e, r: 0.34, tail: 3.6, speed: 9.5, dmg: 20, life: 7, turn: 1.1, pitch: 1.6 },
+  brimstone: { hot: 0xfff6b0, main: 0xf2b005, dark: 0x2a1c02, r: 0.4, tail: 3.2, speed: 13, dmg: 18, life: 6, turn: 0.4, pitch: 0.55, pool: { r: 1.4, time: 3, dmg: 4 } },
 };
 const SLASH = { husk: 0xffb29a, spitter: 0xff7a2a, other: 0xffffff };
 const PATCHES = { scorch: 0, pool: 1 };

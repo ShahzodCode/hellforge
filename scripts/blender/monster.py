@@ -1,6 +1,6 @@
 """Kit for this project's own monsters: sculpting with blended shapes, a light mesh with baked textures, a skeleton, moves.
 
-Used by build_husk.py and build_spitter.py. Metres, Z up, the monster looks along -Y and its left is +X.
+Used by build_husk.py, build_spitter.py and build_bellows.py. Metres, Z up, the monster looks along -Y and its left is +X.
 """
 import bpy, math, os, sys, time
 import numpy as np
@@ -467,7 +467,7 @@ def export(path, rig, body):
     step(f'{path}: {os.path.getsize(path) / 1024:.0f} KB, {len(body.data.polygons)} triangles, {len(rig.order)} bones')
 
 
-def job(name, bones, sculpt, relief, paint, tris, clips, plan, skin, height, floor):
+def job(name, bones, sculpt, relief, paint, tris, clips, plan, skin, height, floor, close=None):
     """blender -b --factory-startup --python build_<name>.py -- <folder for pictures> <look | pics | moves | export>
     `look` sculpts, bakes and draws the result (`pics` only draws), `moves` draws the moves, `export` writes the game's file. The sculpture is kept in between"""
     out, what = sys.argv[sys.argv.index('--') + 1:][:2]; os.makedirs(out, exist_ok=True); keep = f'{out}/{name}.blend'
@@ -478,7 +478,7 @@ def job(name, bones, sculpt, relief, paint, tris, clips, plan, skin, height, flo
     else: bpy.ops.wm.open_mainfile(filepath=keep)
     body = bpy.data.objects['body']; rig = Rig(bones)
     if what in ('look', 'pics'):
-        cam, lamps = studio(); top = height * .88
+        cam, lamps = studio(); top = close or height * .88
         save(f'{out}/{name}_look.png', [[shot(cam, lamps, y, (0, 0, height * .5), 6, 98 * 2 / height, (420, 690), .06, keep) for y in (0, -40, 90, 180)],
                                        [shot(cam, lamps, y, (0, -.06, top), 2.2, 105, (560, 480), .06, keep) for y in (0, -45, 60)]]); return step('pictures done')
     rig.skin(body, body['names'].split(','), **skin); step('skinned')

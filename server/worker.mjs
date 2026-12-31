@@ -3,14 +3,17 @@
 import { DurableObject } from 'cloudflare:workers';
 import { ROOM_PATH, enter, welcome, relay, leave } from './room.mjs';
 
+const PAGES = ['hellforge-two.vercel.app']; // copies of the game elsewhere that use these rooms, see src/net/link.js
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url), room = url.pathname.match(ROOM_PATH);
     if (!room) return new Response('Not found', { status: 404 });
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
-    // Only this site's own pages, so nobody else's game uses up the free quota
+    // Only the game's own pages, so nobody else's game uses up the free quota
     const origin = request.headers.get('Origin');
-    if (!origin || new URL(origin).host !== url.host) return new Response('Forbidden', { status: 403 });
+    const from = origin && URL.canParse(origin) ? new URL(origin).host : '';
+    if (from !== url.host && !PAGES.includes(from)) return new Response('Forbidden', { status: 403 });
     return env.ROOMS.get(env.ROOMS.idFromName(room[1])).fetch(request);
   },
 };

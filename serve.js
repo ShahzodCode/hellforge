@@ -48,9 +48,23 @@ function homeAddress() {
 }
 
 const rooms = new Map(); // code -> peers
-import('./server/room.mjs').then(({ ROOM_PATH, enter, welcome, relay, leave }) => {
-  server.on('upgrade', (req, raw) => {
+
+// The rules are read again when their file changes, because the page always is: otherwise a server left running
+// refuses its own pages as soon as PROTOCOL goes up. Lobbies made under the old rules play on but can't be joined.
+let rulesTag;
+async function loadRules() {
+  const tag = fs.statSync(path.join(ROOT, 'server/room.mjs')).mtimeMs;
+  const rules = await import(`./server/room.mjs?${tag}`);
+  if (rulesTag !== tag) { rulesTag = tag; rooms.clear(); }
+  return rules;
+}
+
+loadRules().then(() => {
+  server.on('upgrade', async (req, raw) => {
     raw.on('error', () => {});
+    let rules;
+    try { rules = await loadRules(); } catch (err) { console.error(err); raw.destroy(); return; }
+    const { ROOM_PATH, enter, welcome, relay, leave } = rules;
     let url, origin;
     try { url = new URL(req.url, `http://${req.headers.host}`); origin = new URL(req.headers.origin); } catch { raw.destroy(); return; }
     const code = url.pathname.match(ROOM_PATH)?.[1];
@@ -65,7 +79,7 @@ import('./server/room.mjs').then(({ ROOM_PATH, enter, welcome, relay, leave }) =
     socket.on('message', (text) => relay(peers, me, text, socket));
     socket.on('close', () => {
       peers.splice(peers.indexOf(me), 1);
-      if (!peers.length || me.id === 0) rooms.delete(code);
+      if (rooms.get(code) === peers && (!peers.length || me.id === 0)) rooms.delete(code);
       leave([...peers], me);
     });
     welcome(peers, me, { home: homeAddress() });

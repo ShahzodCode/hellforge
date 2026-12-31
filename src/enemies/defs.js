@@ -1,5 +1,7 @@
 // Enemy tuning. Hit spheres are relative to the feet; `head: true` takes bonus damage.
 // `hurry` is how much faster than `speed` it walks when left far behind (0.6), `mass` divides knockback, `healthDrop` is the number of health pickups from an execution, and
+// `fly` lets it float: how high above the ground it stays at least, and how far above a player's feet it likes to be.
+// `choke` puts it straight into the execute state when a sticky bomb goes off while stuck to it, for that many seconds.
 // `procedural` marks enemies built in code, with no .glb to load.
 // Seconds from the first flame until an enemy can move, attack and be hurt. One number for every quality level:
 // players on different ones may share a fight. What it looks like is up to fx/entrance.js.
@@ -13,6 +15,12 @@ export const DEFS = {
   spitter: {
     hp: 180, speed: 3.8, half: 0.6, height: 2.3, mass: 1, healthDrop: 7, staggerAt: 0.3, ripCost: 2, gib: 0x6a2a30, score: 250,
     spheres: [{ y: 0.55, r: 0.45 }, { y: 1.3, r: 0.68 }, { y: 1.9, r: 0.34, head: true }],
+  },
+  // Floats. Too tough to shoot down quickly, but one sticky bomb leaves it open to an execution. Attacks: aiBellows in enemies.js
+  bellows: {
+    hp: 220, speed: 4.4, half: 0.72, height: 2.4, mass: 2.5, healthDrop: 10, staggerAt: 0.25, ripCost: 2, gib: 0x4a4e52, score: 400,
+    fly: { low: 0.9, above: 1.5 }, choke: 5,
+    spheres: [{ y: 1.55, r: 0.8 }, { y: 1.1, r: 0.55 }, { y: 1.34, r: 0.42, head: true }],
   },
   // Attack ranges, damage and timing are at the top of brute.js
   brute: {

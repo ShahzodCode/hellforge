@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { G } from '../core/state.js';
 import { ENTRANCE } from '../enemies/defs.js';
 
-const TYPES = ['husk', 'spitter', 'brute'];
+const TYPES = ['husk', 'spitter', 'brute', 'bellows'];
 const STATES = ['spawn', 'active', 'stagger', 'held'];
 const MOVES = ['walk', 'slam', 'recover', 'brace', 'charge', 'crouch', 'leap', 'stunned'];
 const FORGET = 2;    // seconds until an enemy that only died here is believed to be alive after all
@@ -76,5 +76,5 @@ export function followHost(e, dt) {
   e.to.addScaledVector(e.toVel, dt);
   if (e.to.distanceTo(e.pos) > JUMP) e.pos.copy(e.to); else e.pos.lerp(e.to, 1 - Math.exp(-16 * dt));
   e.vel.copy(e.toVel);
-  e.grounded = Math.abs(e.vel.y) < 0.5;
+  e.grounded = !e.def.fly && Math.abs(e.vel.y) < 0.5;
 }

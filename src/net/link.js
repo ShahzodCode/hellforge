@@ -7,7 +7,9 @@
 //   link.send(data)  to everyone else,  link.send(data, id)  to one player
 //
 // Add ?lag=80 to the address to try a slow connection: every message arrives 80 to 120 ms late.
-export const PROTOCOL = 2; // same number as in server/room.mjs
+export const PROTOCOL = 3; // same number as in server/room.mjs
+// Vercel only hands out files and can't run rooms, so the page there uses the Cloudflare ones (server/worker.mjs lets it in)
+const ROOMS = location.host === 'hellforge-two.vercel.app' ? 'hellforge.hellforge-crucible.workers.dev' : location.host;
 const LETTERS = 'ABCDEFGHJKMNPQRSTVWXYZ';
 const LAG = Number(new URLSearchParams(location.search).get('lag')) || 0;
 const QUIET = 25000; // ms without a message after which a sign of life is sent, or the line would be cut
@@ -50,7 +52,7 @@ class Link {
 function connect(code, name, make) {
   return new Promise((done, fail) => {
     const query = new URLSearchParams({ v: PROTOCOL, name, ...(make ? { make: 1 } : {}) });
-    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/room/${code}?${query}`);
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${ROOMS}/room/${code}?${query}`);
     const stop = setTimeout(() => { ws.close(); fail(new Error('The server does not answer. Try again in a moment.')); }, 10000);
     ws.onmessage = (e) => {
       clearTimeout(stop);

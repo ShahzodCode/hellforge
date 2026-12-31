@@ -7,7 +7,7 @@
 //
 // "ping" is answered with "pong", so quiet rooms stay open. A peer is { id, name, send(text), close() }. Player 0 made the room and hosts the fight.
 export const MAX_PLAYERS = 4;
-export const PROTOCOL = 2;        // goes up when old and new versions of the game can't play together
+export const PROTOCOL = 3;        // goes up when old and new versions of the game can't play together
 const MAX_SIZE = 64 * 1024;       // characters in one message
 const MAX_RATE = 60;              // messages a second from one player; the game sends 15
 
@@ -17,7 +17,9 @@ export const cleanName = (s) => String(s ?? '').replace(/[^\p{L}\p{N} _.-]/gu, '
 
 // Asks to enter. Gives { id, name } or { refuse }
 export function enter(peers, query) {
-  if (Number(query.get('v')) !== PROTOCOL) return { refuse: 'This page is out of date. Reload it and try again.' };
+  const version = Number(query.get('v'));
+  if (version > PROTOCOL) return { refuse: 'The server runs an older version than this page. It has to be restarted or published again.' };
+  if (version !== PROTOCOL) return { refuse: 'This page is out of date. Reload it and try again.' };
   const making = query.get('make') === '1';
   if (making && peers.length) return { refuse: 'taken' };
   if (!making && !peers.some((p) => p.id === 0)) return { refuse: 'There is no lobby with this code.' };

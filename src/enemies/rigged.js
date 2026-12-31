@@ -5,7 +5,7 @@
 // strafe (toward the character's left), back, gallop (made for 1.5 times the speed), melee, hop_l and hop_r.
 // Clips named run2, run3, death2 ... are variations: every body keeps one way of walking, and picks anew
 // for everything else. Attack clips are timed so the hit/release lands exactly when the AI's wind-up timer
-// ends (see enemies.js). The husk and the spitter are built by scripts/blender/build_<type>.py.
+// ends (see enemies.js). A flyer's `head` bone lies in its mouth. The husk, spitter and bellows are built by scripts/blender/build_<type>.py.
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { loadGLTF } from '../core/assets.js';

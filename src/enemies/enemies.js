@@ -14,9 +14,10 @@ import { followHost } from '../net/world.js';
 
 const CORPSE_TIME = 3.2; // seconds a body stays before it has sunk away
 const HOP = { speed: 8, time: 0.34, min: 5, max: 22, every: [3, 6] }; // the spitter's leap aside
+const SPIT = 0.7, BITE = 0.45;  // the bellows' wind-ups in seconds; its clips are made for these
 const HOLD_LIMIT = 3;    // seconds another player may hold an enemy; longer means they are gone
 
-const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), DOWN = new THREE.Vector3(0, -1, 0);
 
 // Moments of an attack that are seen and heard. The host's AI gives them, and guests repeat them (net/coop.js).
 const CUES = {
@@ -25,6 +26,9 @@ const CUES = {
   swipe(e) { e.meleeT = 0.2; e.rigged?.once('melee'); },
   hopl(e) { e.rigged?.once('hop_l', 0.06); G.sfx.hop(e.pos); }, // a leap to its own left or right
   hopr(e) { e.rigged?.once('hop_r', 0.06); G.sfx.hop(e.pos); },
+  draw(e) { e.attackT = SPIT; G.sfx.inhale(e.pos, e.voice); e.rigged?.once('attack'); },
+  gape(e) { e.meleeT = BITE; G.sfx.inhale(e.pos, e.voice * 1.5, BITE); e.rigged?.once('melee'); },
+  bite(e) { G.sfx.bite(e.pos); },
   claw(e) { G.sfx.claw(e.pos); G.enemies.attacks.slash(e); },
   roar(e) { G.sfx.roar(e.pos); },
   leap(e) { G.sfx.pad(e.pos); },
@@ -69,6 +73,7 @@ class Enemy {
     this.hopT = 0;            // spitter: seconds left of a leap to the side, its direction, and time until it may do it again
     this.hopX = this.hopZ = 0;
     this.hopCD = rand(2, 5);
+    this.climbT = 0;          // flyers: seconds left of rising over something in the way
     this.mat = skin(type === 'husk' ? 0xb08a6a : 0x8a4a56);
     this.handMat = type === 'brute' ? bruteGlow() : surfaceMaterial({ color: 0x441100, emissive: 0xff5a00, emissiveIntensity: 0.6, flatShading: true });
     this.rigged = createRig(type);
@@ -188,11 +193,13 @@ export class Enemies {
         if ((e.voiceT -= dt) <= 0) { e.voiceT = rand(3.5, 8); G.sfx.growl(e.type, e.pos, e.voice); }
         if (e.type === 'husk') this.aiHusk(e, dt, p);
         else if (e.type === 'brute') aiBrute(e, dt, p, this, this.attacks.rings);
+        else if (e.type === 'bellows') this.aiBellows(e, dt, p);
         else this.aiSpitter(e, dt, p);
       } else if (e.state === 'stagger') {
         e.staggerT -= dt;
         e.vel.x = damp(e.vel.x, 0, 8, dt);
         e.vel.z = damp(e.vel.z, 0, 8, dt);
+        if (e.def.fly) this.float(e, this.below(e) + 0.12, dt); // sinks to where it can be reached
         if (e.staggerT <= 0) { e.state = 'active'; e.attackT = 0; }
       } else if (e.state === 'held') {
         e.vel.set(0, 0, 0);
@@ -215,7 +222,7 @@ export class Enemies {
       }
 
       if (e.state !== 'held' && !guest) {
-        e.vel.y -= 28 * dt;
+        if (!e.def.fly) e.vel.y -= 28 * dt;
         const res = moveBody(e.pos, e.vel, dt, e.def.half, e.def.height);
         e.grounded = res.grounded;
         e.hitWall = res.hitWall;
@@ -286,6 +293,70 @@ export class Enemies {
     e.vel.x = damp(e.vel.x, dirX * speed, 6, dt);
     e.vel.z = damp(e.vel.z, dirZ * speed, 6, dt);
   }
+
+  // Flyers: the height of whatever is below, and drifting up or down to height `y`
+  below(e) { const y = e.pos.y + 0.5; return y - rayWorld(_c.set(e.pos.x, y, e.pos.z), DOWN, 60); }
+  float(e, y, dt) { e.vel.y = damp(e.vel.y, clamp((y - e.pos.y) * 2.5, -4.5, 4), 5, dt); }
+
+  // Drifts around the player just above their head, spits brimstone, and bites whoever comes close
+  aiBellows(e, dt, p) {
+    const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z, dy = p.pos.y - e.pos.y, dist = Math.hypot(dx, dz) || 1;
+    const nx = dx / dist, nz = dz / dist, { low, above } = e.def.fly;
+    e.facing = Math.atan2(dx, dz);
+    e.fireCD -= dt;
+    e.cool -= dt;
+    if ((e.strafeT -= dt) <= 0) { e.strafe *= -1; e.strafeT = rand(2, 4.5); }
+
+    // Comes down to bite; otherwise it stays above the player, and higher still to get over things
+    const diving = e.meleeT > 0 || (dist < 3.4 && e.cool <= 0), ground = this.below(e);
+    e.climbT = e.hitWall ? 0.9 : Math.max(0, e.climbT - dt);
+    const high = diving ? Math.max(ground, p.pos.y) + 0.2 : Math.max(ground + low, p.pos.y + above) + Math.sin(G.time * 1.3 + e.walk) * 0.25;
+    this.float(e, high + (e.climbT > 0 ? 3 : 0), dt);
+
+    if (e.attackT > 0) {
+      e.attackT -= dt;
+      this.accelerate(e, 0, 0, 0, dt);
+      if (e.attackT <= 0) this.spit(e, p);
+      return;
+    }
+    if (e.meleeT > 0) {
+      e.meleeT -= dt;
+      this.accelerate(e, nx, nz, dist > 1.5 ? 7 : 0, dt);
+      if (e.meleeT <= 0) {
+        if (dist < 2.7 && Math.abs(dy) < 2 && !p.dead) p.damage(22, e.pos);
+        this.cue(e, 'bite');
+        e.cool = 2;
+      }
+      return;
+    }
+    if (dist < 3 && Math.abs(dy) < 2.4 && e.cool <= 0) { this.cue(e, 'gape'); return; }
+
+    let mx = -nz * e.strafe, mz = nx * e.strafe;
+    if (dist > 16 || e.blind) {
+      const [wx, wz] = this.heading(e, p, dt);
+      mx = wx; mz = wz;
+    } else if (dist > 10) { mx += nx * 0.8; mz += nz * 0.8; }
+    else if (dist < 7 && e.cool > 0) { mx -= nx * 1.4; mz -= nz * 1.4; }
+    else if (e.cool <= 0 && dist < 7) { mx = nx; mz = nz; } // close enough to try a bite
+    const [sx, sz] = this.steer(e, mx, mz, dt);
+    this.accelerate(e, sx, sz, this.pace(e, dist) * (e.blind || dist > 16 ? 1 : 0.7), dt);
+
+    if (e.fireCD <= 0 && dist < 40) {
+      this.mouth(e, _w);
+      _d.copy(p.chest(_c)).sub(_w);
+      const len = _d.length();
+      e.blind = rayWorld(_w, _d.normalize(), len) < len - 0.5;
+      if (!e.blind) { this.cue(e, 'draw'); e.fireCD = rand(2.8, 4); } else e.fireCD = 0.5;
+    }
+  }
+
+  // Where the bellows' shots come from
+  mouth(e, out) {
+    if (e.rigged?.headWorld(out) && !pointInSolid(out)) return out;
+    return out.set(e.pos.x, e.pos.y + e.def.height * 0.55, e.pos.z);
+  }
+
+  spit(e, p) { this.attacks.cast('brimstone', this.mouth(e, _v).clone(), p); }
 
   aiHusk(e, dt, p) {
     const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z, dy = p.pos.y - e.pos.y;
@@ -439,8 +510,18 @@ export class Enemies {
     else if (e.state === 'spawn' && !r.burn) r.loop('run', 1.1, 0.05); // arms work it out of the ground
     else r.locomote(e.vel, e.mesh.rotation.y, e.def.speed);
     r.update(dt);
-    if (r.stepped() && e.grounded) G.sfx.step(e.type, e.pos);
+    if (r.stepped() && e.grounded && !e.def.fly) G.sfx.step(e.type, e.pos);
     if (e.type === 'spitter' && e.attackT > 0 && r.handWorld(_v)) this.attacks.hold('fire', _v, 0.15 + (1 - e.attackT / 0.6) * 0.85);
+    if (e.type === 'bellows') {
+      if (e.attackT > 0) this.attacks.hold('brimstone', this.mouth(e, _v), 0.1 + (1 - e.attackT / SPIT) * 0.9);
+      // Swells as it draws breath, and smokes from its chimneys: thickly once a bomb has gone off in it
+      const full = e.attackT > 0 ? 1 - e.attackT / SPIT : 0, choking = e.state === 'stagger' || e.state === 'held';
+      r.model.scale.setScalar(1 + full * full * 0.09 + (choking ? Math.sin(G.time * 9) * 0.02 : Math.sin(G.time * 2 + e.walk) * 0.012));
+      if (e.shown >= 1 && Math.random() < dt * (choking ? 26 : 5)) {
+        const s = Math.sin(e.mesh.rotation.y), c = Math.cos(e.mesh.rotation.y), k = rand(-0.4, 0.4);
+        G.fx.spark(_v.set(e.pos.x - s * 0.55 + c * k, e.pos.y + 2.35, e.pos.z - c * 0.55 - s * k), _w.set(rand(-0.4, 0.4), rand(1.2, 2.4), rand(-0.4, 0.4)), rand(0.5, 1), rand(0.08, 0.2), choking && Math.random() < 0.6 ? 0xf2b005 : 0x4a4642, -1.5, 1);
+      }
+    }
     if (e.state === 'held') {
       e.mesh.position.x += rand(-0.04, 0.04);
       e.mesh.position.z += rand(-0.04, 0.04);
@@ -513,10 +594,12 @@ export class Enemies {
     return best;
   }
 
-  // opts: source ('gun', 'explosion' or 'burn'), by (number of the player, this one if left out), push (extra shove)
+  // opts: source ('gun', 'explosion', 'sticky' for a bomb stuck to it, or 'burn'), by (number of the player, this one if left out), push (extra shove)
   damage(e, amount, point, dir, opts = {}) {
     const me = myId(), by = opts.by ?? me, guest = !!G.net?.guest;
     if (e.dead || e.state === 'spawn' || (e.state === 'held' && e.holder !== by)) return;
+    const choke = opts.source === 'sticky' && e.def.choke && e.state === 'active';
+    if (choke) amount = Math.min(amount, Math.max(0, e.hp - 1)); // it leaves it helpless, never dead
     if (guest) G.net.hit(e, amount, point, dir, opts);
     e.hp -= amount;
     e.flash = opts.source === 'burn' ? 0 : 0.06;
@@ -531,10 +614,10 @@ export class Enemies {
       e.shardCD = 0.25;
     }
     if (e.hp <= 0) { this.kill(e, 'normal', by); return; }
-    if (!guest && !e.staggered && e.state === 'active' && e.hp <= e.maxHp * e.def.staggerAt) {
+    if (!guest && e.state === 'active' && (choke || (!e.staggered && e.hp <= e.maxHp * e.def.staggerAt))) {
       e.state = 'stagger';
       e.staggered = true;
-      e.staggerT = 4;
+      e.staggerT = e.def.choke ?? 4;
       this.slump(e);
     } else if (e.rigged && e.state === 'active' && opts.source !== 'burn' && amount >= 7 && e.rigged.locked <= 0 && e.t - (e.lastFlinch || 0) > 0.7) {
       e.lastFlinch = e.t;
@@ -542,7 +625,7 @@ export class Enemies {
       G.sfx.pain(e.type, e.pos, e.voice);
     }
     if (e.state !== 'held' && dir) {
-      const k = (opts.source === 'explosion' ? 0.12 : 0.04) / e.def.mass;
+      const k = (opts.source === 'explosion' || opts.source === 'sticky' ? 0.12 : 0.04) / e.def.mass;
       const push = amount * k + (opts.push || 0) / e.def.mass;
       e.vel.x += dir.x * push;
       e.vel.z += dir.z * push;
@@ -607,7 +690,8 @@ export class Enemies {
     if (!G.net?.guest) G.director.onKill(e, how, by);
   }
 
-  radiusDamage(center, radius, dmg) {
+  // `stuck` is the enemy the bomb was stuck to, if any
+  radiusDamage(center, radius, dmg, stuck) {
     for (const e of [...this.list]) {
       if (e.dead) continue;
       e.center(_c);
@@ -616,7 +700,7 @@ export class Enemies {
       const k = 1 - clamp(d / (radius + e.def.half), 0, 1) * 0.6;
       _d.copy(_c).sub(center).normalize();
       _d.y = Math.max(_d.y, 0.3);
-      this.damage(e, dmg * k, _c, _d, { source: 'explosion' });
+      this.damage(e, dmg * k, _c, _d, { source: e === stuck ? 'sticky' : 'explosion' });
       if (!e.dead && e.state !== 'held') e.vel.y += 6 * k / e.def.mass;
     }
   }
